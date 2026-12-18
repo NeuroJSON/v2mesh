@@ -2,7 +2,7 @@
 # Python wheels (after blit's build_*_wheel workflows): cibuildwheel on Linux
 # (manylinux_2_28) and macOS (arm64 + x86_64), MSYS2 / mingw-w64 on Windows; each
 # wheel is tested against the installed package (V2M_TEST_INSTALLED=1). Pushes to
-# main / tags from fangq/trussnet upload to PyPI when the wheel is not there yet.
+# main / tags from NeuroJSON/v2mesh upload to PyPI when the wheel is not there yet.
 #
 # The module does not link OpenCL: it loads the system's OpenCL library (the ICD
 # loader, installed with the GPU driver) at run time, and runs on the CPU without
@@ -151,7 +151,7 @@ jobs:
     needs: [cibuildwheel, windows]
     runs-on: ubuntu-latest
     environment: pypi  # PyPI Trusted Publishing (OIDC): the publisher names this workflow and environment
-    if: ${{ github.repository_owner == 'fangq' && github.event_name == 'push' && needs.cibuildwheel.outputs.perform_pypi_upload == 1 }}
+    if: ${{ github.repository_owner == 'NeuroJSON' && github.event_name == 'push' && needs.cibuildwheel.outputs.perform_pypi_upload == 1 }}
     permissions:
       id-token: write
     steps:

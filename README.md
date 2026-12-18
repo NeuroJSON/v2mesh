@@ -1,13 +1,13 @@
 # v2mesh - Fast, Conforming Tetrahedral Meshes from Images
 
-[![CI](https://github.com/fangq/trussnet/actions/workflows/ci.yml/badge.svg)](https://github.com/fangq/trussnet/actions/workflows/ci.yml)
-[![Wheels](https://github.com/fangq/trussnet/actions/workflows/wheels.yml/badge.svg)](https://github.com/fangq/trussnet/actions/workflows/wheels.yml)
+[![CI](https://github.com/NeuroJSON/v2mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/NeuroJSON/v2mesh/actions/workflows/ci.yml)
+[![Wheels](https://github.com/NeuroJSON/v2mesh/actions/workflows/wheels.yml/badge.svg)](https://github.com/NeuroJSON/v2mesh/actions/workflows/wheels.yml)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3--or--later-blue.svg)](#license)
 
 - **Copyright**: (C) Qianqian Fang (2026) \<q.fang at neu.edu>
 - **License**: GNU General Public License, version 3 or later
 - **Version**: 0.5.0
-- **GitHub**: <https://github.com/fangq/trussnet>
+- **GitHub**: <https://github.com/NeuroJSON/v2mesh>
 
 **Give it a segmented image, get back a tetrahedral mesh.** `v2mesh` turns a
 multi-label volume, a gray-scale image with iso-levels, or a tissue-probability
@@ -151,7 +151,7 @@ binary runs with or without a GPU driver. Without the headers, CMake warns and
 builds the CPU-only program.
 
 ```sh
-git clone https://github.com/fangq/trussnet.git
+git clone https://github.com/NeuroJSON/v2mesh.git
 cd trussnet
 make                 # the command-line program: build/v2mesh
 make check           # ... and run its tests
@@ -753,4 +753,4 @@ texts.
   [gpu_brain2mesh](https://github.com/NeuroJSON/gpu_brain2mesh),
   [siamize](https://github.com/NeuroJSON/siamize),
   [NeuroJSON](https://neurojson.org).
-- Source code and bug reports: <https://github.com/fangq/trussnet>
+- Source code and bug reports: <https://github.com/NeuroJSON/v2mesh>
