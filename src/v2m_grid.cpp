@@ -44,6 +44,184 @@ typedef uint16_t ushort;
 
 using namespace grid_host;
 
+namespace {
+
+/* the squared distance transform along one line (Felzenszwalb & Huttenlocher):
+   f[] the squared distances so far, w the spacing (mm); in place */
+void edt_line(float* f, int n, int64_t stride, float w, std::vector<float>& d, std::vector<int>& v,
+              std::vector<float>& z) {
+    d.resize(n);
+    v.resize(n);
+    z.resize(static_cast<size_t>(n) + 1);
+    const float w2 = w * w;
+    int k = 0;
+    v[0] = 0;
+    z[0] = -1e30f;
+    z[1] = 1e30f;
+
+    for (int q = 1; q < n; ++q) {
+        const float fq = f[q * stride];
+        float s;
+
+        for (;;) {
+            const int p = v[k];
+            s = ((fq + w2 * q * q) - (f[p * stride] + w2 * static_cast<float>(p) * p)) / (2.0f * w2 * (q - p));
+
+            if (s <= z[k] && k > 0) {
+                --k;
+            } else {
+                break;
+            }
+        }
+
+        if (s <= z[k]) {   // (k == 0: the parabola of v[0] is beaten everywhere)
+            v[0] = q;
+            z[0] = -1e30f;
+            z[1] = 1e30f;
+            k = 0;
+            continue;
+        }
+
+        ++k;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = 1e30f;
+    }
+
+    k = 0;
+
+    for (int q = 0; q < n; ++q) {
+        while (z[k + 1] < q) {
+            ++k;
+        }
+
+        const float dq = w * (q - v[k]);
+        d[q] = dq * dq + f[v[k] * stride];
+    }
+
+    for (int q = 0; q < n; ++q) {
+        f[q * stride] = d[q];
+    }
+}
+
+/* the thickness (mm) of the layer each voxel lies in, from the voxels themselves:
+   the distance from a voxel centre to the nearest face between two labels is
+   D + half a voxel, D its distance to the nearest voxel that has a face neighbour
+   of another label; a layer is twice the largest such distance among its voxels
+   within 2 voxels (a 1-voxel sheet: 1 voxel, 3 voxels: 3). Exact on thin layers,
+   where the smoothed fields (v2m_thick_voxel) see a 1-voxel sulcus as a dip of the
+   wider space around it. 1e30 where the layer is thicker than `cap` mm. */
+std::vector<float> voxel_layer_thickness(const uint16_t* L, int nx, int ny, int nz, const float* vs, float cap) {
+    const int64_t nv = static_cast<int64_t>(nx) * ny * nz;
+    const int64_t sy = nx, sz = static_cast<int64_t>(nx) * ny;
+    std::vector<float> f(static_cast<size_t>(nv));
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t q = 0; q < nv; ++q) {
+        const int i = static_cast<int>(q % nx), j = static_cast<int>((q / nx) % ny), k = static_cast<int>(q / sz);
+        const uint16_t a = L[q];
+        const bool edge = (i > 0 && L[q - 1] != a) || (i + 1 < nx && L[q + 1] != a) || (j > 0 && L[q - sy] != a) ||
+                          (j + 1 < ny && L[q + sy] != a) || (k > 0 && L[q - sz] != a) || (k + 1 < nz && L[q + sz] != a);
+        f[q] = edge ? 0.0f : 1e30f;
+    }
+
+    // separable exact EDT (squared, in mm), x then y then z
+    #pragma omp parallel
+    {
+        std::vector<float> d;
+        std::vector<int> v;
+        std::vector<float> z;
+        #pragma omp for schedule(static)
+
+        for (int64_t l = 0; l < static_cast<int64_t>(ny) * nz; ++l) {
+            edt_line(&f[l * nx], nx, 1, vs[0], d, v, z);
+        }
+
+        #pragma omp for schedule(static)
+
+        for (int64_t l = 0; l < static_cast<int64_t>(nx) * nz; ++l) {
+            const int64_t i = l % nx, k = l / nx;
+            edt_line(&f[k * sz + i], ny, sy, vs[1], d, v, z);
+        }
+
+        #pragma omp for schedule(static)
+
+        for (int64_t l = 0; l < sz; ++l) {
+            edt_line(&f[l], nz, sz, vs[2], d, v, z);
+        }
+    }
+
+    if (std::getenv("V2M_THIN_DEBUG")) {
+        size_t hist[6] = {0, 0, 0, 0, 0, 0};
+
+        for (int64_t q = 0; q < nv; ++q) {
+            const float r = std::sqrt(f[q]);
+            ++hist[r < 0.01f ? 0 : r < 1.01f ? 1 : r < 1.5f ? 2 : r < 2.01f ? 3 : r < 3.01f ? 4 : 5];
+        }
+
+        std::fprintf(stderr, "[thin-debug] edt (mm): 0 %zu, <=1 %zu, <1.5 %zu, <=2 %zu, <=3 %zu, more %zu\n", hist[0], hist[1],
+                     hist[2], hist[3], hist[4], hist[5]);
+    }
+
+    const float half = 0.5f * std::min(vs[0], std::min(vs[1], vs[2]));
+    std::vector<float> t(static_cast<size_t>(nv), 1e30f);
+    const int R = 2;
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t q = 0; q < nv; ++q) {
+        if (f[q] > 0.0f) {   // only the layer's own faces seed it: a voxel deeper inside is not thin
+            continue;
+        }
+
+        const int i = static_cast<int>(q % nx), j = static_cast<int>((q / nx) % ny), k = static_cast<int>(q / sz);
+        const uint16_t a = L[q];
+        float m = 0.0f;
+        // the layer's voxels face-connected to q inside the window (not the same
+        // label beyond another layer: across a 2-voxel gray-matter bank, the white
+        // matter's label 0 is not the sulcus')
+        constexpr int W = 2 * R + 1;
+        char seen[W * W * W] = {};
+        int stack[W * W * W], top = 0;
+        stack[top++] = (R * W + R) * W + R;
+        seen[stack[0]] = 1;
+
+        while (top > 0) {
+            const int s = stack[--top];
+            const int lx = s % W, ly = (s / W) % W, lz = s / (W * W);
+            const int64_t o = (i + lx - R) + sy * (j + ly - R) + sz * (k + lz - R);
+            m = std::max(m, f[o]);
+            const int nb[6][3] = { { -1, 0, 0 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 } };
+
+            for (const auto& e : nb) {
+                const int px = lx + e[0], py = ly + e[1], pz = lz + e[2];
+                const int u = i + px - R, w = j + py - R, c = k + pz - R;
+
+                if (px < 0 || py < 0 || pz < 0 || px >= W || py >= W || pz >= W || u < 0 || w < 0 || c < 0 || u >= nx ||
+                        w >= ny || c >= nz) {
+                    continue;
+                }
+
+                const int ls = (pz * W + py) * W + px;
+
+                if (!seen[ls] && L[u + sy * w + sz * c] == a) {
+                    seen[ls] = 1;
+                    stack[top++] = ls;
+                }
+            }
+        }
+
+        const float th = 2.0f * (std::sqrt(m) + half);
+
+        if (th < cap) {
+            t[q] = th;
+        }
+    }
+
+    return t;
+}
+
+}  // namespace
+
 void build_grid_cpu(const LabelVolume& lv, const GridParams& prm, Grid& g) {
     OmpThreadCap cap;
     g.nx = lv.nx;
@@ -302,6 +480,15 @@ void build_grid_cpu(const LabelVolume& lv, const GridParams& prm, Grid& g) {
             tvox[v] = v2m_thick_voxel(d, L, g.bl_cnt.data(), g.bl_lab.data(), g.bl_slot.data(), g.phi.data(),
                                      prm.sigma_curv, 2, i, j, k);
         }
+
+        if (std::getenv("V2M_THIN_VOXEL") && lv.sdf.empty() && lv.prob.empty() && lv.gray.empty()) {
+            const std::vector<float> tl = voxel_layer_thickness(L, g.nx, g.ny, g.nz, g.vs, 8.0f * vmin);
+            #pragma omp parallel for schedule(static)
+
+            for (int64_t v = 0; v < static_cast<int64_t>(nv); ++v) {
+                tvox[v] = tl[v] < 1e29f ? tl[v] / vmin : 1e30f;
+            }
+        }
     }
 
     // shape input: the regions' thickness from their exact fields, and the
@@ -319,7 +506,53 @@ void build_grid_cpu(const LabelVolume& lv, const GridParams& prm, Grid& g) {
     // thin layers: h <= t / thick, t from the (still sigma_curv) smoothed fields,
     // down to a floor of thin_floor voxels -- below the curvature hmin, which a
     // flat 1-2 voxel sheet never triggers
-    if (thick > 0.0f) {
+    if (thick > 0.0f && lv.sdf.empty() && lv.prob.empty() && lv.gray.empty()) {
+        // a label map: the layers' thickness from the voxels (voxel_layer_thickness),
+        // its size given to the layer and to the voxels next to it -- the faces of
+        // its two neighbours, where the interface nodes sit (a 1-voxel sulcus between
+        // two banks of a gyrus: the banks' nodes otherwise one element apart, closer
+        // than the gap, and the tessellation pinches it shut)
+        const float floor_mm = prm.thin_floor * vmin;
+        const std::vector<float> tl = voxel_layer_thickness(L, g.nx, g.ny, g.nz, g.vs, thick * g.hmax);
+        const int64_t sy = g.nx, sz = static_cast<int64_t>(g.nx) * g.ny;
+        #pragma omp parallel for schedule(static)
+
+        for (int64_t v = 0; v < static_cast<int64_t>(nv); ++v) {
+            const int i = static_cast<int>(v % g.nx), j = static_cast<int>((v / g.nx) % g.ny),
+                      k = static_cast<int>(v / sz);
+            float t = 1e30f;
+
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int u = i + dx, w = j + dy, c = k + dz;
+
+                        if (u >= 0 && w >= 0 && c >= 0 && u < g.nx && w < g.ny && c < g.nz) {
+                            t = std::min(t, tl[u + sy * w + sz * c]);
+                        }
+                    }
+
+            if (t < 1e29f) {
+                g.h[v] = std::min(g.h[v], std::max(floor_mm, t / thick));
+            }
+        }
+
+        if (std::getenv("V2M_THIN_DEBUG")) {
+            size_t nthin = 0, nlow = 0;
+            double sh = 0;
+
+            for (size_t v = 0; v < nv; ++v) {
+                nthin += tl[v] < 1e29f;
+                nlow += g.h[v] < 1.5f;
+                sh += g.h[v];
+            }
+
+            std::fprintf(stderr, "[thin-debug] thin-layer voxels %zu, voxels with h < 1.5 mm %zu, mean h %.3f\n", nthin, nlow,
+                         sh / nv);
+        }
+
+        g.hmin = std::min(g.hmin, floor_mm);
+    } else if (thick > 0.0f) {
         const float floor_mm = prm.thin_floor * vmin;
         #pragma omp parallel for schedule(monotonic: dynamic, 4096)
 
