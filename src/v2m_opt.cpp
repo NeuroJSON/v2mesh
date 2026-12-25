@@ -67,6 +67,12 @@ struct CoarseCDT {
     // each tet's minimum dihedral, kept from pass to pass (-1: to compute): a pass
     // changes few tets, and every pass starts from all of them
     std::vector<double> qual;
+    // the arrays of the last compaction, swapped with the live ones: a pass that
+    // drops a few tets rewrites all of them, and fresh vectors (zero-filled, on
+    // pages the system has to clear) cost more than the copy itself
+    std::vector<int> sp_tets, sp_label, sp_neigh, sp_map;
+    std::vector<unsigned char> sp_mk;
+    std::vector<double> sp_qual, sp_qt;
     int64_t numPoints() const {
         return static_cast<int64_t>(points.size() / 3);
     }
@@ -549,12 +555,15 @@ static void quality_report(const CoarseCDT& m, const char* tag) {
 // remapping tet_neigh through oldToNew and rebuilding point_tet.
 static void compact_tets_32(CoarseCDT& m, const std::vector<int>& oldToNew, int nNew) {
     const int64_t nt = m.numTets();
-    std::vector<double> qual(static_cast<size_t>(nNew));
+    std::vector<double>& qual = m.sp_qual;
+    std::vector<int>& tets = m.sp_tets, &label = m.sp_label, &neigh = m.sp_neigh;
+    std::vector<unsigned char>& mk = m.sp_mk;
     m.qual.resize(static_cast<size_t>(nt), -1.0);
-    std::vector<int> tets(static_cast<size_t>(nNew) * 4);
-    std::vector<int> label(static_cast<size_t>(nNew));
-    std::vector<int> neigh(static_cast<size_t>(nNew) * 4);
-    std::vector<unsigned char> mk(static_cast<size_t>(nNew) * 4);
+    qual.resize(static_cast<size_t>(nNew));
+    tets.resize(static_cast<size_t>(nNew) * 4);
+    label.resize(static_cast<size_t>(nNew));
+    neigh.resize(static_cast<size_t>(nNew) * 4);
+    mk.resize(static_cast<size_t>(nNew) * 4);
 
     #pragma omp parallel for schedule(static)
 
@@ -664,7 +673,8 @@ static int edge_ring(const CoarseCDT& m, int s, int u, int v, int* out, int cap)
 // old -> new tet index with the dead ones dropped (-1); returns the new count
 static int survivors(const std::vector<char>& dead, std::vector<int>& oldToNew) {
     const int64_t nt = static_cast<int64_t>(dead.size());
-    oldToNew.assign(static_cast<size_t>(nt) + 1, 0);
+    oldToNew.resize(static_cast<size_t>(nt) + 1);
+    oldToNew[static_cast<size_t>(nt)] = 0;
     #pragma omp parallel for schedule(static)
 
     for (int64_t t = 0; t < nt; ++t) {
@@ -741,7 +751,7 @@ static void compact_dead_local(CoarseCDT& m, const std::vector<char>& dead, int6
         std::array<int, 3> k;
         int e;
     };
-    std::vector<int> oldToNew;
+    std::vector<int>& oldToNew = m.sp_map;
     const int w = survivors(dead, oldToNew);
     std::vector<Rec> rec;
 
@@ -1651,7 +1661,7 @@ static int flip_23(CoarseCDT& m, bool verbose) {
         std::vector<std::array<int, 4>> newtets;
         std::vector<int> newlab;
         int flips = 0;
-        std::vector<double> qt;
+        std::vector<double>& qt = m.sp_qt;
         tet_quality_par(m, qt);   // tets are not modified in place here (new ones appended)
 
         // both tets of a flippable pair must include a sliver-ish one; the pair is
@@ -1896,7 +1906,7 @@ static int collapse_interior(CoarseCDT& m, bool verbose) {
 
     const double* P = m.points.data();
     std::vector<char> dead(static_cast<size_t>(nt), 0), removedv(nv, 0), modified(static_cast<size_t>(nt), 0);
-    std::vector<double> qt;
+    std::vector<double>& qt = m.sp_qt;
     tet_quality_par(m, qt);   // stale only for tets rewritten below (recomputed then)
     auto qual = [&](int tt) -> double {
         if (!modified[tt]) {
@@ -2343,7 +2353,7 @@ static int insert_steiner_slivers(CoarseCDT& m, bool verbose) {
     };
     std::vector<Ins> ins;
 
-    std::vector<double> qt;
+    std::vector<double>& qt = m.sp_qt;
     tet_quality_par(m, qt);   // tets are only killed + appended here, never rewritten
     auto md4 = [&](int a, int b, int c, const double * d) {
         return b2m_tet_min_dihedral(&P[3 * a], &P[3 * b], &P[3 * c], d);
