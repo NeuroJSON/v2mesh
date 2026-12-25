@@ -1548,7 +1548,7 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
                     }
 
                     if (c == 64) {
-                        c = big + 1;   // rare: beyond 64 colours
+                        c = std::max(big + 1, 64);   // rare: beyond 64 colours
                     }
 
                     ncol[ci] = c;
