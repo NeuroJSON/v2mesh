@@ -296,6 +296,7 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
         const uint32_t n_pre = 4 + static_cast<uint32_t>(st.sampled);
         uint32_t pending = n - n_pre, stall = 0;
         const cl_uint un = n, umc = maxcand;
+        size_t ncand = maxcand;   // the candidate kernels' range: no more candidates than points pending
         static const bool profile = std::getenv("V2M_GDEL_PROFILE") != nullptr;
         double pms[9] = { 0 };
         clk::time_point tp = clk::now();
@@ -312,6 +313,7 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
 
         while (pending > 0) {
             const uint32_t ntet0 = S[2];
+            ncand = std::min<size_t>(maxcand, pending);
             S[0] = S[1] = S[4] = S[5] = S[6] = 0;
             ctx.write(dStats, S, sizeof S);
             const cl_uint ucap = static_cast<cl_uint>(cap);
@@ -321,28 +323,28 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
             P.unpick.a(dLoc).a(dState).a(dPick).a(un).run(q, n);
             prof(1);
             P.cavity.a(dX).a(dNode).a(dNeigh).a(dLoc).a(dState).a(dOvf).a(dCand).a(dCavT).a(dCavB).a(dCnt).a(dCst)
-            .a(dStats).a(umc).run(q, maxcand, lsz);
+            .a(dStats).a(umc).run(q, ncand, lsz);
             prof(2);
 
             for (int pass = 0; pass < passes; ++pass) {
-                P.claim.a(dCand).a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, maxcand);
+                P.claim.a(dCand).a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, ncand);
                 prof(3);
-                P.check.a(dCand).a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, maxcand);
+                P.check.a(dCand).a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, ncand);
                 prof(4);
                 P.fix.a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dOwner).a(dOwnS).a(dWin).a(dStats).a(umc).a(ucap)
-                .run(q, maxcand);
+                .run(q, ncand);
                 prof(5);
 
                 if (pass + 1 < passes) {   // (after the last pass d_reset releases everything)
-                    P.clear.a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, maxcand);
+                    P.clear.a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, ncand);
                     prof(6);
                 }
             }
 
             P.commit.a(dCand).a(dCavT).a(dCavB).a(dCnt).a(dCst).a(dWin).a(dNode).a(dNeigh).a(dState).a(dStats).a(umc)
-            .run(q, maxcand, 64);
+            .run(q, ncand, 64);
             prof(7);
-            P.reset.a(dCavT).a(dCavB).a(dCnt).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, maxcand);
+            P.reset.a(dCavT).a(dCavB).a(dCnt).a(dOwner).a(dOwnS).a(dStats).a(umc).run(q, ncand);
             prof(8);
             ctx.read(dStats, S, sizeof S);
             ++st.rounds;
@@ -401,8 +403,15 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
         return false;
     }
 
-    tm.tet_node.assign(node.begin(), node.end());
-    tm.tet_neigh.assign(neigh.begin(), neigh.end());
+    tm.tet_node.resize(nt * 4);
+    tm.tet_neigh.resize(nt * 4);
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t e = 0; e < static_cast<int64_t>(nt * 4); ++e) {
+        tm.tet_node[e] = node[e];
+        tm.tet_neigh[e] = neigh[e];
+    }
+
     tm.mark_tetrahedra.assign(nt, 0);
 
     for (size_t t = 0; t < nt; ++t) {

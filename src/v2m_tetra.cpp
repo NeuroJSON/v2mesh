@@ -472,10 +472,58 @@ struct EdgeCache {
     std::vector<float> P;
 };
 
+// The last round's per-tet results. A tet's label, whether it spans regions and
+// whether it may be peeled depend on its four nodes alone (positions, labels), so a
+// tet in the same slot with the same nodes, none of them changed, keeps them; only
+// the others are evaluated. A repair round touches ~0.1% of the tets, and each
+// round re-labelled, re-peeled and re-extracted the edges of all of them.
+struct TetCache {
+    bool valid = false;
+    std::vector<uint32_t> node;       // 4 per tet
+    std::vector<int> raw;             // the label before the peeling
+    std::vector<int> kept;            // the final label
+    std::vector<char> conflict;
+    std::vector<signed char> peel;    // peelable(): -1 not asked yet
+    std::vector<float> P;             // the nodes then
+    std::vector<uint16_t> lab, part, part3;
+    std::vector<uint8_t> typ;
+    std::vector<std::pair<int, int>> bad;   // the kept edges through label 0, sorted
+};
+
+// the kept tets of the last round as the mesh (in the live Delaunay's order)
+static void emit_kept(const ::TetMesh& tin, const std::vector<int>& kept, const std::vector<float>& P, TetOut& m) {
+    const int64_t nt = static_cast<int64_t>(kept.size());
+    m.P = P;
+    std::vector<int64_t> pos(static_cast<size_t>(nt) + 1, 0);
+
+    for (int64_t t = 0; t < nt; ++t) {
+        pos[t + 1] = pos[t] + (kept[t] > 0 ? 1 : 0);
+    }
+
+    m.tets.resize(static_cast<size_t>(pos[nt]) * 4);
+    m.label.resize(static_cast<size_t>(pos[nt]));
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t t = 0; t < nt; ++t) {
+        if (kept[t] <= 0) {
+            continue;
+        }
+
+        const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(t) * 4);
+        const int64_t w = pos[t];
+
+        for (int k = 0; k < 4; ++k) {
+            m.tets[4 * w + k] = static_cast<int32_t>(v[k]);
+        }
+
+        m.label[w] = kept[t];
+    }
+}
+
 static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, TetOut& m, TetStats& st,
                             std::unique_ptr<::TetMesh>& live, bool rebuild, std::vector<Fix>& facefixes,
                             std::vector<Fix>& fixes, std::vector<std::array<uint32_t, 5>>& span_tets,
-                            EdgeCache& ecache, int first_new, bool surface_only,
+                            EdgeCache& ecache, TetCache& tc, int first_new, bool surface_only,
                             const std::vector<uint32_t>* moved_nodes = nullptr) {
     OmpThreadCap cap;
     V2mDims d;
@@ -629,13 +677,58 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
     const bool use_cc = std::getenv("V2M_CIRCUMCENTRE_LABEL") != nullptr;
     clk::time_point t1 = clk::now();
     std::vector<int> tl(static_cast<size_t>(nt), -1);   // -1 ghost
-    std::vector<char> conflict(static_cast<size_t>(nt), 0);
+    // (see TetCache; a rebuilt Delaunay renumbers the tets, V2M_FULL_ROUNDS=1: every
+    // round from scratch, for comparison)
+    static const bool full_rounds = std::getenv("V2M_FULL_ROUNDS") && std::atoi(std::getenv("V2M_FULL_ROUNDS")) > 0;
+    const bool inc = tc.valid && !rebuild && !surface_only && !full_rounds;
+    const int64_t nt_old = inc ? static_cast<int64_t>(tc.raw.size()) : 0;
+    std::vector<char> nsame(static_cast<size_t>(n), 0);   // node as it was last round
+    std::vector<char> fresh(static_cast<size_t>(nt), 1);  // tet to evaluate
+
+    if (inc) {
+        const int64_t no = std::min<int64_t>(n, static_cast<int64_t>(tc.typ.size()));
+        const bool p3 = nd.part3.size() == nd.typ.size() && tc.part3.size() == tc.typ.size();
+        #pragma omp parallel for schedule(static)
+
+        for (int64_t v = 0; v < no; ++v) {
+            nsame[v] = std::memcmp(&tc.P[3 * v], &nd.P[3 * v], 3 * sizeof(float)) == 0 && tc.lab[v] == nd.lab[v] &&
+                       tc.typ[v] == nd.typ[v] && tc.part[2 * v] == nd.part[2 * v] && tc.part[2 * v + 1] == nd.part[2 * v + 1] &&
+                       (p3 ? tc.part3[v] == nd.part3[v] : nd.typ[v] != V2M_CORNER);
+        }
+
+        #pragma omp parallel for schedule(static)
+
+        for (int64_t t = 0; t < std::min(nt, nt_old); ++t) {
+            const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(t) * 4);
+
+            if (std::memcmp(v, &tc.node[4 * t], 4 * sizeof(uint32_t)) == 0 && (v[3] == INFINITE_VERTEX || nsame[v[3]]) &&
+                    nsame[v[0]] && nsame[v[1]] && nsame[v[2]]) {
+                fresh[t] = 0;
+            }
+        }
+    }
+
+    const std::vector<int> kept_old = inc ? std::move(tc.kept) : std::vector<int>();
+    tc.raw.resize(static_cast<size_t>(nt), -1);
+    tc.conflict.resize(static_cast<size_t>(nt), 0);
+    tc.peel.resize(static_cast<size_t>(nt), -1);
+    tc.node.resize(static_cast<size_t>(nt) * 4);
+    std::vector<char>& conflict = tc.conflict;
     auto node_labels = [&](uint32_t v, int* out) {
         return node_label_set(nd, v, out);
     };
     #pragma omp parallel for schedule(monotonic: dynamic, 4096)
 
     for (int64_t t = 0; t < nt; ++t) {
+        if (!fresh[t]) {
+            tl[t] = tc.raw[t];
+            continue;
+        }
+
+        std::memcpy(&tc.node[4 * t], tin.getTetNodes(static_cast<uint64_t>(t) * 4), 4 * sizeof(uint32_t));
+        conflict[t] = 0;
+        tc.peel[t] = -1;
+
         if (tin.isGhost(static_cast<uint64_t>(t))) {
             continue;
         }
@@ -765,6 +858,13 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
             tl[t] = best;
         }
     }
+
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t t = 0; t < nt; ++t)
+        if (fresh[t]) {
+            tc.raw[t] = tl[t];
+        }
 
     st.ms_label = since(t1);
     lap("label");
@@ -1051,7 +1151,13 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
         #pragma omp parallel for schedule(monotonic: dynamic, 256)
 
         for (int64_t c = 0; c < static_cast<int64_t>(cand.size()); ++c) {
-            rm[c] = peelable(cand[c]);
+            signed char& pc = tc.peel[cand[c]];   // (of the tet alone: once)
+
+            if (pc < 0) {
+                pc = peelable(cand[c]) ? 1 : 0;
+            }
+
+            rm[c] = pc;
         }
 
         size_t np = 0;
@@ -1140,45 +1246,21 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
         }
     }
 
-    // 3. kept tets and the conformity checks
+    // 3. kept tets and the conformity checks (the mesh itself is only wanted after
+    // the last round: emit_kept)
     clk::time_point t2 = clk::now();
-    m.P = nd.P;
-    {   // (v2mesh: parallel compaction, same order)
-        std::vector<int64_t> pos(static_cast<size_t>(nt) + 1, 0);
-        size_t ndt = 0;
-        #pragma omp parallel for schedule(static) reduction(+ : ndt)
+    {
+        size_t ndt = 0, nk = 0;
+        #pragma omp parallel for schedule(static) reduction(+ : ndt, nk)
 
         for (int64_t t = 0; t < nt; ++t) {
-            pos[t + 1] = tl[t] > 0 ? 1 : 0;
             ndt += tl[t] >= 0;
-        }
-
-        for (int64_t t = 0; t < nt; ++t) {
-            pos[t + 1] += pos[t];
+            nk += tl[t] > 0;
         }
 
         st.delaunay_tets = ndt;
-        m.tets.resize(static_cast<size_t>(pos[nt]) * 4);
-        m.label.resize(static_cast<size_t>(pos[nt]));
-        #pragma omp parallel for schedule(static)
-
-        for (int64_t t = 0; t < nt; ++t) {
-            if (tl[t] <= 0) {
-                continue;
-            }
-
-            const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(t) * 4);
-            const int64_t w = pos[t];
-
-            for (int k = 0; k < 4; ++k) {
-                m.tets[4 * w + k] = static_cast<int32_t>(v[k]);
-            }
-
-            m.label[w] = tl[t];
-        }
+        st.kept = nk;
     }
-
-    st.kept = m.label.size();
     // node is on the interface between labels x and y?
     auto on_iface = [&](int i, int x, int y) {
         if (nd.typ[i] == V2M_INTERIOR) {
@@ -1377,71 +1459,181 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
     lap("faces");
 
     // (b) kept edges whose segment passes through label 0 (sampled every 1/4 voxel)
-    const std::vector<std::pair<int, int>> edges = unique_edges(m.tets, n);
-    lap("uniq-edges");
-    std::vector<char> eout(edges.size(), 0);   // cached for the repairs below
-    (void)first_new;
-    // the nodes where they were at the last round's test (P bit-equal)
-    std::vector<char> same;
-    const size_t nsame = std::min(ecache.P.size() / 3, static_cast<size_t>(n));
+    // The test depends on the edge's endpoints alone: after a small change, only the
+    // edges of the fresh tets and of the tets kept anew need it; an edge found
+    // before still counts if a kept tet has it and its ends did not change.
+    size_t bad_edges = 0;
+    std::vector<std::pair<int, int>> badlist;
+    std::vector<int64_t> etets;
+    bool local_edges = inc;
 
-    if (!ecache.e.empty()) {
-        same.assign(static_cast<size_t>(n), 0);
-        #pragma omp parallel for schedule(static)
+    if (inc) {
+        std::vector<std::vector<int64_t>> part(static_cast<size_t>(omp_get_max_threads()));
+        #pragma omp parallel
+        {
+            std::vector<int64_t>& mine = part[static_cast<size_t>(omp_get_thread_num())];
+            #pragma omp for schedule(static)
 
-        for (int64_t v = 0; v < static_cast<int64_t>(nsame); ++v) {
-            same[v] = std::memcmp(&ecache.P[3 * v], &nd.P[3 * v], 3 * sizeof(float)) == 0;
+            for (int64_t t = 0; t < nt; ++t)
+                if (tl[t] > 0 && (fresh[t] || kept_old[t] <= 0)) {
+                    mine.push_back(t);
+                }
         }
+
+        for (auto& q : part) {
+            etets.insert(etets.end(), q.begin(), q.end());
+        }
+
+        local_edges = static_cast<int64_t>(etets.size()) < nt / 8;
     }
 
-    lap("dirty");
-    size_t bad_edges = 0, reused = 0;
-    #pragma omp parallel for schedule(monotonic: dynamic, 4096) reduction(+ : bad_edges, reused)
+    if (local_edges) {
+        std::vector<std::vector<std::pair<int, int>>> part(static_cast<size_t>(omp_get_max_threads()));
+        std::vector<char> oldend;
 
-    for (int64_t e = 0; e < static_cast<int64_t>(edges.size()); ++e) {
-        const int x = edges[e].first, y = edges[e].second;
-        int hit = -1;
+        if (!tc.bad.empty()) {
+            oldend.assign(static_cast<size_t>(n), 0);
 
-        if (!same.empty() && same[x] && same[y]) {
-            const auto it = std::lower_bound(ecache.e.begin(), ecache.e.end(), edges[e]);
-
-            if (it != ecache.e.end() && *it == edges[e]) {
-                hit = ecache.out[static_cast<size_t>(it - ecache.e.begin())];
+            for (const std::pair<int, int>& e : tc.bad) {
+                oldend[e.first] = oldend[e.second] = 1;
             }
         }
 
-        if (hit >= 0) {
-            eout[e] = static_cast<char>(hit);
-            ++reused;
-        } else {
-            eout[e] = edge_outside(static_cast<uint32_t>(x), static_cast<uint32_t>(y)) ? 1 : 0;
+        #pragma omp parallel
+        {
+            std::vector<std::pair<int, int>>& mine = part[static_cast<size_t>(omp_get_thread_num())];
+            #pragma omp for schedule(monotonic: dynamic, 256)
+
+            for (int64_t c = 0; c < static_cast<int64_t>(etets.size()); ++c) {
+                const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(etets[c]) * 4);
+
+                for (int i = 0; i < 4; ++i)
+                    for (int j = i + 1; j < 4; ++j) {
+                        const uint32_t x = std::min(v[i], v[j]), y = std::max(v[i], v[j]);
+
+                        if (edge_outside(x, y)) {
+                            mine.emplace_back(static_cast<int>(x), static_cast<int>(y));
+                        }
+                    }
+            }
+
+            if (!oldend.empty()) {
+                #pragma omp for schedule(static)
+
+                for (int64_t t = 0; t < nt; ++t) {
+                    if (tl[t] <= 0) {
+                        continue;
+                    }
+
+                    const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(t) * 4);
+
+                    for (int i = 0; i < 4; ++i)
+                        for (int j = i + 1; oldend[v[i]] && j < 4; ++j)
+                            if (oldend[v[j]] && nsame[v[i]] && nsame[v[j]]) {
+                                const std::pair<int, int> e(static_cast<int>(std::min(v[i], v[j])), static_cast<int>(std::max(v[i], v[j])));
+
+                                if (std::binary_search(tc.bad.begin(), tc.bad.end(), e)) {
+                                    mine.push_back(e);
+                                }
+                            }
+                }
+            }
         }
 
-        bad_edges += eout[e];
+        for (auto& q : part) {
+            badlist.insert(badlist.end(), q.begin(), q.end());
+        }
+
+        std::sort(badlist.begin(), badlist.end());
+        badlist.erase(std::unique(badlist.begin(), badlist.end()), badlist.end());
+        bad_edges = badlist.size();
+    } else {
+        emit_kept(tin, tl, nd.P, m);
+        const std::vector<std::pair<int, int>> edges = unique_edges(m.tets, n);
+        lap("uniq-edges");
+        std::vector<char> eout(edges.size(), 0);   // cached for the repairs below
+        // the nodes where they were at the last round's test (P bit-equal)
+        std::vector<char> same;
+        const size_t nprev = std::min(ecache.P.size() / 3, static_cast<size_t>(n));
+
+        if (!ecache.e.empty()) {
+            same.assign(static_cast<size_t>(n), 0);
+            #pragma omp parallel for schedule(static)
+
+            for (int64_t v = 0; v < static_cast<int64_t>(nprev); ++v) {
+                same[v] = std::memcmp(&ecache.P[3 * v], &nd.P[3 * v], 3 * sizeof(float)) == 0;
+            }
+        }
+
+        lap("dirty");
+        size_t reused = 0;
+    #pragma omp parallel for schedule(monotonic: dynamic, 4096) reduction(+ : bad_edges, reused)
+
+        for (int64_t e = 0; e < static_cast<int64_t>(edges.size()); ++e) {
+            const int x = edges[e].first, y = edges[e].second;
+            int hit = -1;
+
+            if (!same.empty() && same[x] && same[y]) {
+                const auto it = std::lower_bound(ecache.e.begin(), ecache.e.end(), edges[e]);
+
+                if (it != ecache.e.end() && *it == edges[e]) {
+                    hit = ecache.out[static_cast<size_t>(it - ecache.e.begin())];
+                }
+            }
+
+            if (hit >= 0) {
+                eout[e] = static_cast<char>(hit);
+                ++reused;
+            } else {
+                eout[e] = edge_outside(static_cast<uint32_t>(x), static_cast<uint32_t>(y)) ? 1 : 0;
+            }
+
+            bad_edges += eout[e];
+        }
+
+        if (timing) {
+            std::fprintf(stderr, "[tt] edge cache %zu of %zu reused\n", reused, edges.size());
+        }
+
+        for (size_t e = 0; e < edges.size(); ++e)
+            if (eout[e]) {
+                badlist.push_back(edges[e]);
+            }
+
+        ecache.e = edges;   // sorted: unique_edges emits (x, y) ascending
+        ecache.out = eout;
+        ecache.P = nd.P;
     }
 
-    if (timing) {
-        std::fprintf(stderr, "[tt] edge cache %zu of %zu reused\n", reused, edges.size());
-    }
-
-    ecache.e = edges;   // sorted: unique_edges emits (x, y) ascending
-    ecache.out = eout;
-    ecache.P = nd.P;
-
+    (void)first_new;
     lap("edges-out");
 
     // repairs: every edge of a crossing tet whose endpoints share no label, and
     // every kept edge through label 0
     fixes.clear();
     std::vector<Fix> jfix;
+    std::vector<int64_t> spans;   // the kept spanning tets, ascending
+    {
+        std::vector<std::vector<int64_t>> part(static_cast<size_t>(omp_get_max_threads()));
+        #pragma omp parallel
+        {
+            std::vector<int64_t>& mine = part[static_cast<size_t>(omp_get_thread_num())];
+            #pragma omp for schedule(static)
+
+            for (int64_t t = 0; t < nt; ++t)
+                if (conflict[t] && tl[t] > 0) {
+                    mine.push_back(t);
+                }
+        }
+
+        for (auto& q : part) {
+            spans.insert(spans.end(), q.begin(), q.end());
+        }
+    }
     {
         std::vector<std::pair<uint32_t, uint32_t>> seen;
 
-        for (int64_t t = 0; t < nt; ++t) {
-            if (tl[t] <= 0 || !conflict[t]) {
-                continue;
-            }
-
+        for (int64_t t : spans) {
             const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(t) * 4);
             bool any_disjoint = false;
 
@@ -1498,15 +1690,14 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
         // adding both over-refines: wedge +3k nodes)
         facefixes.swap(ffix);
 
-        for (int64_t e = 0; e < static_cast<int64_t>(edges.size()); ++e)
-            if (eout[e]) {
-                Fix f;
-                f.x = static_cast<uint32_t>(edges[e].first);
-                f.y = static_cast<uint32_t>(edges[e].second);
-                f.a = nd.lab[edges[e].first];
-                f.b = 0;
-                fixes.push_back(f);
-            }
+        for (const std::pair<int, int>& e : badlist) {
+            Fix f;
+            f.x = static_cast<uint32_t>(e.first);
+            f.y = static_cast<uint32_t>(e.second);
+            f.a = nd.lab[e.first];
+            f.b = 0;
+            fixes.push_back(f);
+        }
     }
 
     lap("gather");
@@ -1518,12 +1709,19 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
     // after the repairs, by deviation_metrics)
     span_tets.clear();
 
-    for (int64_t t = 0; t < nt; ++t)
-        if (tl[t] > 0 && conflict[t]) {
-            const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(t) * 4);
-            span_tets.push_back({ { v[0], v[1], v[2], v[3], static_cast<uint32_t>(tl[t]) } });
-        }
+    for (int64_t t : spans) {
+        const uint32_t* v = tin.getTetNodes(static_cast<uint64_t>(t) * 4);
+        span_tets.push_back({ { v[0], v[1], v[2], v[3], static_cast<uint32_t>(tl[t]) } });
+    }
 
+    tc.valid = true;
+    tc.kept.swap(tl);
+    tc.bad.swap(badlist);
+    tc.P = nd.P;
+    tc.lab = nd.lab;
+    tc.part = nd.part;
+    tc.part3 = nd.part3;
+    tc.typ = nd.typ;
     st.ms_check = since(t2);
     lap("deviation");
 
@@ -2584,6 +2782,48 @@ static size_t smooth_surfaces(Nodes& nd, TetOut& m, const SurfSmoothParams& ss, 
     return moved;
 }
 
+// tet_quality's minimum dihedral and volume, without the Joe-Liu quality (a pow)
+// and with one acos (of the largest cosine) instead of six
+static void tet_dihedral(const double* p[4], double& mindih, double& vol) {
+    double a[3], b[3], c[3];
+
+    for (int k = 0; k < 3; ++k) {
+        a[k] = p[1][k] - p[0][k];
+        b[k] = p[2][k] - p[0][k];
+        c[k] = p[3][k] - p[0][k];
+    }
+
+    const double v6 = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) +
+                      a[2] * (b[0] * c[1] - b[1] * c[0]);
+    vol = std::fabs(v6) / 6.0;
+    static const int Q[4][3] = { { 1, 2, 3 }, { 0, 2, 3 }, { 0, 1, 3 }, { 0, 1, 2 } };
+    double n[4][3];
+
+    for (int f = 0; f < 4; ++f) {
+        const double* q0 = p[Q[f][0]];
+        const double* q1 = p[Q[f][1]];
+        const double* q2 = p[Q[f][2]];
+        const double u[3] = { q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2] }, w[3] = { q2[0] - q0[0], q2[1] - q0[1], q2[2] - q0[2] },
+                     s[3] = { p[f][0] - q0[0], p[f][1] - q0[1], p[f][2] - q0[2] };
+        const double x[3] = { u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0] };
+        const double sg = (x[0] * s[0] + x[1] * s[1] + x[2] * s[2]) > 0 ? -1.0 : 1.0;
+        const double xl = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]) + 1e-300;
+
+        for (int k = 0; k < 3; ++k) {
+            n[f][k] = sg * x[k] / xl;
+        }
+    }
+
+    double cm = -1.0;
+
+    for (int i = 0; i < 4; ++i)
+        for (int j = i + 1; j < 4; ++j) {
+            cm = std::max(cm, -(n[i][0] * n[j][0] + n[i][1] * n[j][1] + n[i][2] * n[j][2]));
+        }
+
+    mindih = std::min(180.0, std::acos(cm > 1 ? 1 : cm) * 57.29577951308232);
+}
+
 static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {
     V2mDims d;
     d.nx = g.nx;
@@ -2599,10 +2839,12 @@ static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {
     const int64_t nt = static_cast<int64_t>(m.label.size());
     std::vector<int> cnt(static_cast<size_t>(n) + 1, 0);
 
-    for (int64_t t = 0; t < nt; ++t)
-        for (int k = 0; k < 4; ++k) {
-            ++cnt[m.tets[4 * t + k] + 1];
-        }
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t e = 0; e < 4 * nt; ++e) {
+        #pragma omp atomic
+        ++cnt[m.tets[e] + 1];
+    }
 
     for (int i = 0; i < n; ++i) {
         cnt[i + 1] += cnt[i];
@@ -2610,10 +2852,20 @@ static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {
 
     std::vector<int> cur(cnt.begin(), cnt.end() - 1), n2t(static_cast<size_t>(cnt[n]));
 
-    for (int64_t t = 0; t < nt; ++t)
-        for (int k = 0; k < 4; ++k) {
-            n2t[cur[m.tets[4 * t + k]]++] = static_cast<int>(t);
-        }
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t e = 0; e < 4 * nt; ++e) {
+        int ps;
+        #pragma omp atomic capture
+        ps = cur[m.tets[e]]++;
+        n2t[ps] = static_cast<int>(e >> 2);
+    }
+
+    #pragma omp parallel for schedule(monotonic: dynamic, 4096)
+
+    for (int v = 0; v < n; ++v) {   // (ascending, whichever thread filled first: the sums below)
+        std::sort(n2t.begin() + cnt[v], n2t.begin() + cnt[v + 1]);
+    }
 
     auto vol6 = [](const double* a, const double* b, const double* c, const double* e) {
         const double u[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, v[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] },
@@ -2622,16 +2874,20 @@ static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {
     };
     size_t moved = 0;
     std::vector<float> np(static_cast<size_t>(n) * 3);
-    std::vector<char> prop(n);
+    // a node's proposal depends on its star's positions alone: evaluated again only
+    // after a node of the star moved, else it stands
+    std::vector<char> prop(n, 0), dirty(n, 1);
 
     for (int pass = 0; pass < passes; ++pass) {
-        std::fill(prop.begin(), prop.end(), 0);
         #pragma omp parallel for schedule(monotonic: dynamic, 1024)
 
         for (int v = 0; v < n; ++v) {
-            if (nd.typ[v] != V2M_INTERIOR || cnt[v + 1] == cnt[v]) {
+            if (!dirty[v] || nd.typ[v] != V2M_INTERIOR || cnt[v + 1] == cnt[v]) {
                 continue;
             }
+
+            dirty[v] = 0;
+            prop[v] = 0;
 
             const double xv[3] = { nd.P[3 * v], nd.P[3 * v + 1], nd.P[3 * v + 2] };
             const double h = v2m_h_at(d, g.h.data(), nd.P[3 * v], nd.P[3 * v + 1], nd.P[3 * v + 2]);
@@ -2655,8 +2911,8 @@ static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {
                     pp[k2] = q[k2];
                 }
 
-                double md, jl, vol, o[3];
-                tet_quality(pp, md, jl, vol);
+                double md, vol, o[3];
+                tet_dihedral(pp, md, vol);
                 qold = std::min(qold, md);
 
                 if (md < 15.0 && nc + 3 <= 15) {
@@ -2762,8 +3018,8 @@ static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {
                         break;
                     }
 
-                    double md, jl, vol;
-                    tet_quality(pp, md, jl, vol);
+                    double md, vol;
+                    tet_dihedral(pp, md, vol);
                     qnew = std::min(qnew, md);
                 }
 
@@ -2818,6 +3074,13 @@ static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {
                 for (int k = 0; k < 3; ++k) {
                     nd.P[3 * v + k] = np[3 * v + k];
                 }
+
+                for (int s2 = cnt[v]; s2 < cnt[v + 1]; ++s2)
+                    for (int k = 0; k < 4; ++k) {
+                        char& dk = dirty[m.tets[4 * static_cast<int64_t>(n2t[s2]) + k]];
+                        #pragma omp atomic write
+                        dk = 1;
+                    }
             }
 
         moved += mv;
@@ -3694,6 +3957,7 @@ void tessellate(const Grid& g, Nodes& nd, bool voxel_mode, int max_repair, TetOu
     std::vector<Fix> fixes, ffix;
     std::vector<std::array<uint32_t, 5>> span_tets;
     EdgeCache ecache;
+    TetCache tcache;
     NodeGrid ngrid;
     int first_new = -1;   // first node added since the last round (insert-only rounds)
     std::unique_ptr<::TetMesh> live;
@@ -3717,13 +3981,14 @@ void tessellate(const Grid& g, Nodes& nd, bool voxel_mode, int max_repair, TetOu
         const int budget = max_repair + (qhere ? 1 : 0);   // (the -q round is not a repair round)
 
         for (int r = 0;; ++r) {
-            tessellate_once(g, nd, voxel_mode, m, st, live, rebuild, ffix, fixes, span_tets, ecache,
+            tessellate_once(g, nd, voxel_mode, m, st, live, rebuild, ffix, fixes, span_tets, ecache, tcache,
                             rebuild ? -1 : first_new, surface_only, &moved_list);
             moved_list.clear();
 
             if (qhere && r == q_at) {   // this round: the -q nodes instead of the repairs (found again next round)
                 const clk::time_point ta = clk::now();
                 first_new = static_cast<int>(nd.size());
+                emit_kept(*live, tcache.kept, tcache.P, m);
                 st.q_added = quality_refine(g, m, nd, q);
                 rebuild = false;
 
@@ -3782,6 +4047,8 @@ void tessellate(const Grid& g, Nodes& nd, bool voxel_mode, int max_repair, TetOu
                 break;
             }
         }
+
+        emit_kept(*live, tcache.kept, tcache.P, m);
     };
     repair_loop(true);
     phase("repair");
@@ -3816,7 +4083,8 @@ void tessellate(const Grid& g, Nodes& nd, bool voxel_mode, int max_repair, TetOu
             nd = saved;
             ngrid.valid = false;
             rebuild = true;
-            tessellate_once(g, nd, voxel_mode, m, st, live, true, ffix, fixes, span_tets, ecache, -1, surface_only);
+            tessellate_once(g, nd, voxel_mode, m, st, live, true, ffix, fixes, span_tets, ecache, tcache, -1, surface_only);
+            emit_kept(*live, tcache.kept, tcache.P, m);
             st.q_rolled_back = 1;
             break;
         }
@@ -3884,7 +4152,8 @@ void tessellate(const Grid& g, Nodes& nd, bool voxel_mode, int max_repair, TetOu
             st.smoothed += smooth_interior(g, nd, m, smooth);
 
             if (r + 1 < rounds) {
-                tessellate_once(g, nd, voxel_mode, m, st, live, true, ffix, fixes, span_tets, ecache, -1, surface_only);
+                tessellate_once(g, nd, voxel_mode, m, st, live, true, ffix, fixes, span_tets, ecache, tcache, -1, surface_only);
+                emit_kept(*live, tcache.kept, tcache.P, m);
             }
         }
 

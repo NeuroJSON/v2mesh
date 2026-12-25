@@ -866,6 +866,38 @@ void build_grid_cpu(const LabelVolume& lv, const GridParams& prm, Grid& g) {
     std::vector<char> chg(nv, 0), mark(nv, 0);
     std::vector<int64_t> active;
     g.limit_sweeps = 0;
+    // v2m_limit_voxel for a voxel with all 26 neighbours: their offsets and the
+    // allowed growths g * distance once, not per voxel
+    int64_t noff[26];
+    float ngrow[26];
+
+    for (int c = 0, m = 0; c < 27; ++c) {
+        const int dx = c % 3 - 1, dy = (c / 3) % 3 - 1, dz = c / 9 - 1;
+
+        if (c == 13) {
+            continue;
+        }
+
+        const float ex = dx * d.vx, ey = dy * d.vy, ez = dz * d.vz;
+        noff[m] = dx + static_cast<int64_t>(g.nx) * (dy + static_cast<int64_t>(g.ny) * dz);
+        ngrow[m++] = prm.g * std::sqrt(ex * ex + ey * ey + ez * ez);
+    }
+
+    auto limit = [&](int64_t v, int i, int j, int k) -> bool {
+        if (i < 1 || j < 1 || k < 1 || i + 1 >= g.nx || j + 1 >= g.ny || k + 1 >= g.nz) {
+            return v2m_limit_voxel(d, g.h.data(), hn.data(), prm.g, i, j, k) != 0;
+        }
+
+        const float* h = &g.h[static_cast<size_t>(v)];
+        float m = *h;
+
+        for (int c = 0; c < 26; ++c) {
+            m = std::min(m, h[noff[c]] + ngrow[c]);
+        }
+
+        hn[static_cast<size_t>(v)] = m;
+        return m < *h;
+    };
 
     for (;;) {
         const bool full = g.limit_sweeps == 0;
@@ -877,7 +909,7 @@ void build_grid_cpu(const LabelVolume& lv, const GridParams& prm, Grid& g) {
             const int64_t v = full ? a : active[a];
             const int i = static_cast<int>(v % g.nx), j = static_cast<int>((v / g.nx) % g.ny),
                       k = static_cast<int>(v / (static_cast<int64_t>(g.nx) * g.ny));
-            chg[v] = static_cast<char>(v2m_limit_voxel(d, g.h.data(), hn.data(), prm.g, i, j, k));
+            chg[v] = static_cast<char>(limit(v, i, j, k));
             changed |= chg[v];
         }
 

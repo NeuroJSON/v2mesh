@@ -81,8 +81,12 @@ std::string cl_file(const char* name, const char* const* embedded) {
     return joined(embedded);
 }
 
-std::string program_source() {
-    return "#define V2M_G __global\n#define V2M_L __local\n#define V2M_NBR_WG 64\n#define V2M_STATS_WG 128\n" + cl_file("v2m_grid_body.cl", v2m_grid_body_cl) + cl_file("v2m_sdf_body.cl", v2m_sdf_body_cl) +
+// built for one kind of field (gm: < 0 shapes, 0 labels / TPM, > 0 gray-scale) and
+// trapping: the code of the others is left out
+std::string program_source(int gm, bool voxmode) {
+    const std::string kind = std::string("#define V2M_SDF_ON(gm) ") + (gm < 0 ? "1" : "0") + "\n#define V2M_GRAY_ON(gm) " +
+                             (gm > 0 ? "1" : "0") + "\n" + (voxmode ? "" : "#define V2M_NO_VOXMODE\n");
+    return kind + "#define V2M_NOINLINE __attribute__((noinline))\n#define V2M_G __global\n#define V2M_L __local\n#define V2M_NBR_WG 64\n#define V2M_STATS_WG 128\n" + cl_file("v2m_grid_body.cl", v2m_grid_body_cl) + cl_file("v2m_sdf_body.cl", v2m_sdf_body_cl) +
            cl_file("v2m_seed_body.cl", v2m_seed_body_cl) + cl_file("v2m_particle_body.cl", v2m_particle_body_cl) +
            cl_file("v2m_kernels.cl", v2m_kernels_cl);
 }
@@ -127,7 +131,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
         opts += std::string(" ") + e;
     }
 
-    cl_program prog = ctx.build(program_source(), opts);
+    cl_program prog = ctx.build(program_source(g.gm, prm.voxel_trap), opts);
     const double ms_build = since(tb);
     cl_int err = CL_SUCCESS;
     auto mk = [&](const char* name) {
@@ -136,7 +140,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
         cl_check(err, name);
         return K;
     };
-    Kern kGather = mk("k_gather");
+    Kern kGather = mk("k_gather"), kPack = mk("k_pack");
     Kern kKeys = mk("k_keys"), kScat = mk("k_scatter"), kNbr = mk("k_neighbors"), kForce = mk("k_force"),
          kMove = mk("k_move"), kStats = mk("k_stats"), kScanB = mk("k_scan_block"), kScanA = mk("k_scan_add");
     cl_command_queue q = ctx.queue();
@@ -201,7 +205,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
            dNnb = ctx.alloc(static_cast<size_t>(n) * 4), dF = ctx.alloc(static_cast<size_t>(n) * 16),
            dMv = ctx.alloc(static_cast<size_t>(n) * 4), dStats = ctx.alloc(34 * 4),
            dHn = ctx.alloc(static_cast<size_t>(n) * 4), dPs = ctx.alloc(static_cast<size_t>(n) * 16),
-           dOrd = ctx.alloc(static_cast<size_t>(n) * 4);
+           dOrd = ctx.alloc(static_cast<size_t>(n) * 4), dQ = ctx.alloc(static_cast<size_t>(n) * 16);
     // FIRE: velocities, per-node power, per-group power sums (dummies otherwise)
     const int fire = prm.fire && !prm.voxel_trap ? 1 : 0;   // voxel trapping: Jacobi (see v2m_pipeline.cpp)
     const size_t ngrp = (static_cast<size_t>(n) + 127) / 128;
@@ -286,14 +290,25 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
     // corner), Morton order within a group; refreshed with the Verlet lists (types
     // change only when a node gets trapped)
     std::vector<uint8_t> typ_h(n);
-    std::vector<int> ord_h(n);
+    std::vector<int> ord_h(n), bin_h(n);
+    // the order only groups similar work (v2m_move touches node i alone): it need
+    // not be exact, so it is refreshed at rebuilds 1, 2, 4, 8, .. -- a refresh is a
+    // host round trip, and few nodes change type after the first iterations
+    int nreord = 0;
     auto reorder = [&]() {
+        ++nreord;
+
+        if (nreord & (nreord - 1)) {
+            return;
+        }
+
+        ctx.read(dSorted, bin_h.data(), bin_h.size() * 4);   // bin order within a type: neighbours read the same bricks
         ctx.read(dTyp, typ_h.data(), typ_h.size());
         size_t k = 0;
         const int rank[4] = { 2, 0, 1, 3 };   // V2M_INTERIOR, INTERFACE, JUNCTION, CORNER
 
         for (int r = 0; r < 4; ++r)
-            for (int i = 0; i < n; ++i)
+            for (int i : bin_h)
                 if (rank[typ_h[i] & 3] == r) {
                     ord_h[k++] = i;
                 }
@@ -333,7 +348,8 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
         }
 
         clk::time_point t0 = clk::now();
-        kForce.a(dHn).a(dP).a(dTyp).a(dNbr).a(dNnb).a(prm.fscale).a(prm.fsurf).a(n).a(dF).run(q, n);
+        kPack.a(dHn).a(dP).a(dTyp).a(n).a(dQ).run(q, n);
+        kForce.a(dQ).a(dNbr).a(dNnb).a(prm.fscale).a(prm.fsurf).a(n).a(dF).run(q, n);
         ctx.finish();
         st.ms_force += since(t0);
         clk::time_point t1 = clk::now(), tp = clk::now();
@@ -537,7 +553,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
     }
 
     for (cl_mem m : { dL, dCnt, dLab, dSlot, dPhi, dH, dP, dP0, dNl, dTyp, dPart, dKey, dBin, dStart, dCur, dSorted,
-                      dNbr, dNnb, dF, dMv, dStats, dHn, dGI, dGTW, dPs, dOrd, dV, dPw, dPsum }) {
+                      dNbr, dNnb, dF, dMv, dStats, dHn, dGI, dGTW, dPs, dOrd, dV, dPw, dPsum, dQ }) {
         clReleaseMemObject(m);
     }
 
@@ -545,7 +561,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
         clReleaseMemObject(m);
     }
 
-    for (Kern* K : { &kGather, &kKeys, &kScat, &kNbr, &kForce, &kMove, &kStats, &kScanB, &kScanA }) {
+    for (Kern* K : { &kGather, &kPack, &kKeys, &kScat, &kNbr, &kForce, &kMove, &kStats, &kScanB, &kScanA }) {
         clReleaseKernel(K->k);
     }
 

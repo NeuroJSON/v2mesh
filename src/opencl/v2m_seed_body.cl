@@ -23,15 +23,24 @@
 // gm = m thresholds; gm = 0 for a label volume)
 #define V2M_FIELD_ARGS V2mDims d, V2M_G const ushort* L, V2M_G const int* bl_cnt, V2M_G const ushort* bl_lab, \
     V2M_G const int* bl_slot, V2M_G const float* phi, V2M_G const float* gI, V2M_G const float* gTW, int gm
+// which kind of field gm selects. The device program is built for one kind (see
+// program_source in v2m_gpu.cpp), the others' code dropped: inlined at every
+// lookup of k_move, it made a first build take ~30 s
+#ifndef V2M_SDF_ON
+    #define V2M_SDF_ON(gm) ((gm) < 0)
+#endif
+#ifndef V2M_GRAY_ON
+    #define V2M_GRAY_ON(gm) ((gm) > 0)
+#endif
 #define V2M_FIELD d, L, bl_cnt, bl_lab, bl_slot, phi, gI, gTW, gm
 #define V2M_PHI d, L, bl_cnt, bl_lab, bl_slot, phi   // for the grid-body lookups
 
-// Shape input (gm < 0): gTW is the labels' compiled analytic fields
+// Shape input (V2M_SDF_ON(gm)): gTW is the labels' compiled analytic fields
 // (v2m_sdf_body.cl, s_l > 0 inside, world units); phi_l = clamp(0.5 + s_l / w)
 // and psi_ab = (s_a - s_b) / w (unclamped: linear across the interface), with
 // the exact zero set s_a = s_b and an analytic gradient
 inline float v2m_phi_f(V2M_FIELD_ARGS, int l, float px, float py, float pz) {
-    if (gm < 0) {
+    if (V2M_SDF_ON(gm)) {
         return fmin(1.0f, fmax(0.0f, 0.5f + v2m_sdf_eval(gTW, l, px, py, pz, 0) / gTW[1]));
     }
 
@@ -96,7 +105,7 @@ inline float v2m_gray_at(V2mDims d, V2M_G const float* gI, V2M_G const float* gT
 // a thin layer puts a membership kink inside the cell. Returns 0 if not applicable.
 inline int v2m_gray_psi(V2mDims d, V2M_G const float* gI, V2M_G const float* gTW, int gm, int a, int b, float px,
                        float py, float pz, float* v, float* g) {
-    if (gm <= 0 || (a - b != 1 && b - a != 1)) {
+    if (!V2M_GRAY_ON(gm) || (a - b != 1 && b - a != 1)) {
         return 0;
     }
 
@@ -116,7 +125,7 @@ inline int v2m_gray_psi(V2mDims d, V2M_G const float* gI, V2M_G const float* gTW
 inline int v2m_label_of(V2M_FIELD_ARGS, int voxmode, float px, float py, float pz, int* second, float* margin) {
     const int i = (int)floor(px / d.vx + 0.5f), j = (int)floor(py / d.vy + 0.5f), k = (int)floor(pz / d.vz + 0.5f);
 
-    if (gm > 0 && !voxmode) {   // gray-scale: the number of thresholds <= I, exactly
+    if (V2M_GRAY_ON(gm) && !voxmode) {   // gray-scale: the number of thresholds <= I, exactly
         const float I = v2m_gray_at(d, gI, gTW, gm, px, py, pz, 0);
         int l = 0;
 
@@ -134,7 +143,7 @@ inline int v2m_label_of(V2M_FIELD_ARGS, int voxmode, float px, float py, float p
     int lab[V2M_BL];
     const int n = v2m_labels_near(d, L, bl_cnt, bl_lab, px, py, pz, lab);
     int best = lab[0], sec = V2M_NOLAB;
-    float pb = gm < 0 ? -1e30f : -1.0f, ps = pb;
+    float pb = V2M_SDF_ON(gm) ? -1e30f : -1.0f, ps = pb;
 
     if (n == 1) {
         *second = V2M_NOLAB;
@@ -146,7 +155,7 @@ inline int v2m_label_of(V2M_FIELD_ARGS, int voxmode, float px, float py, float p
         // (analytic fields: ranked by s itself -- phi saturates beyond w / 2 of a
         // surface, and the runner-up there, the nearest other region, would be
         // any label; the margin stays in phi units)
-        const float v = gm < 0 ? v2m_sdf_eval(gTW, lab[s], px, py, pz, 0) : v2m_phi_f(V2M_FIELD, lab[s], px, py, pz);
+        const float v = V2M_SDF_ON(gm) ? v2m_sdf_eval(gTW, lab[s], px, py, pz, 0) : v2m_phi_f(V2M_FIELD, lab[s], px, py, pz);
 
         if (v > pb) {
             ps = pb;
@@ -159,7 +168,7 @@ inline int v2m_label_of(V2M_FIELD_ARGS, int voxmode, float px, float py, float p
         }
     }
 
-    if (gm < 0) {
+    if (V2M_SDF_ON(gm)) {
         pb = fmin(1.0f, fmax(0.0f, 0.5f + pb / gTW[1]));
         ps = sec == V2M_NOLAB ? 0.0f : fmin(1.0f, fmax(0.0f, 0.5f + ps / gTW[1]));
     }
@@ -179,7 +188,7 @@ inline int v2m_label_of(V2M_FIELD_ARGS, int voxmode, float px, float py, float p
 inline float v2m_psi(V2M_FIELD_ARGS, int a, int b, float px, float py, float pz) {
     float gv;
 
-    if (gm < 0) {
+    if (V2M_SDF_ON(gm)) {
         return (v2m_sdf_eval(gTW, a, px, py, pz, 0) - v2m_sdf_eval(gTW, b, px, py, pz, 0)) / gTW[1];
     }
 
@@ -211,7 +220,7 @@ inline float v2m_psi(V2M_FIELD_ARGS, int a, int b, float px, float py, float pz)
 inline float v2m_psi_grad(V2M_FIELD_ARGS, int a, int b, float px, float py, float pz, float* g) {
     float gv;
 
-    if (gm < 0) {
+    if (V2M_SDF_ON(gm)) {
         const float w = gTW[1];
         const v2m_sdf_v sa = v2m_sdf_evalv(gTW, a, px, py, pz, 1), sb = v2m_sdf_evalv(gTW, b, px, py, pz, 1);
         g[0] = (sa.x - sb.x) / w;
@@ -246,6 +255,44 @@ inline float v2m_psi_grad(V2M_FIELD_ARGS, int a, int b, float px, float py, floa
     return y0 + fz * (y1 - y0);
 }
 
+// v2m_psi for a run of samples of one a|b pair along a line: the 8 corner
+// differences are kept while the samples stay in one cell (most do), so a line
+// search fetches the field once instead of once per sample. Same value as v2m_psi.
+typedef struct {
+    int i, j, k, ok;
+    float c[8];
+} V2mCell;
+
+inline float v2m_psi_cell(V2M_FIELD_ARGS, int a, int b, float px, float py, float pz, V2mCell* m) {
+    if (V2M_SDF_ON(gm) || V2M_GRAY_ON(gm)) {
+        return v2m_psi(V2M_FIELD, a, b, px, py, pz);
+    }
+
+    const float u = px / d.vx, v = py / d.vy, w = pz / d.vz;
+    const int i0 = (int)floor(u), j0 = (int)floor(v), k0 = (int)floor(w);
+    const float fx = u - i0, fy = v - j0, fz = w - k0;
+
+    if (!m->ok || m->i != i0 || m->j != j0 || m->k != k0) {
+        float e[8];
+        v2m_phi_cell(d, L, bl_cnt, bl_lab, bl_slot, phi, a, i0, j0, k0, m->c);
+        v2m_phi_cell(d, L, bl_cnt, bl_lab, bl_slot, phi, b, i0, j0, k0, e);
+
+        for (int n = 0; n < 8; ++n) {
+            m->c[n] -= e[n];
+        }
+
+        m->i = i0;
+        m->j = j0;
+        m->k = k0;
+        m->ok = 1;
+    }
+
+    const float x00 = m->c[0] + fx * (m->c[1] - m->c[0]), x10 = m->c[2] + fx * (m->c[3] - m->c[2]);
+    const float x01 = m->c[4] + fx * (m->c[5] - m->c[4]), x11 = m->c[6] + fx * (m->c[7] - m->c[6]);
+    const float y0 = x00 + fy * (x10 - x00), y1 = x01 + fy * (x11 - x01);
+    return y0 + fz * (y1 - y0);
+}
+
 // Bracketed bisection (Fang, SPIE 2006) of psi_ab along a direction u: find t in
 // [0, rad] with psi(p + t s u) = 0, where s points downhill toward the zero set
 // (dpsi/du = du > 0 is the directional derivative sign). Unlike Newton, the
@@ -258,13 +305,15 @@ inline int v2m_bisect_dir(V2M_FIELD_ARGS, int a, int b, float* p, const float* u
     }
 
     const float sg = v0 > 0.0f ? -1.0f : 1.0f;   // walk toward the zero
+    V2mCell cell;
+    cell.ok = 0;
     float t0 = 0.0f, t1 = -1.0f, f0 = v0, f1 = 0.0f;
     // probes: from the Newton guess tg (a node already near its surface brackets
     // at once), doubling up to rad
     float t = (tg > 0.0f && tg < rad) ? tg : 0.25f * rad;
 
     for (int k = 0; k < 8; ++k) {
-        const float v = v2m_psi(V2M_FIELD, a, b, p[0] + sg * t * u[0], p[1] + sg * t * u[1], p[2] + sg * t * u[2]);
+        const float v = v2m_psi_cell(V2M_FIELD, a, b, p[0] + sg * t * u[0], p[1] + sg * t * u[1], p[2] + sg * t * u[2], &cell);
 
         if ((v > 0.0f) != (v0 > 0.0f) || v == 0.0f) {
             t1 = t;
@@ -292,7 +341,7 @@ inline int v2m_bisect_dir(V2M_FIELD_ARGS, int a, int b, float* p, const float* u
 
     for (int it = 0; it < 8 && f1 != 0.0f && fabs(t1 - t0) > 1e-4f * rad; ++it) {
         const float tm = (f0 != f1) ? t1 - f1 * (t1 - t0) / (f1 - f0) : 0.5f * (t0 + t1);
-        const float v = v2m_psi(V2M_FIELD, a, b, p[0] + sg * tm * u[0], p[1] + sg * tm * u[1], p[2] + sg * tm * u[2]);
+        const float v = v2m_psi_cell(V2M_FIELD, a, b, p[0] + sg * tm * u[0], p[1] + sg * tm * u[1], p[2] + sg * tm * u[2], &cell);
 
         if ((v > 0.0f) == (f1 > 0.0f)) {   // same side as t1: replace t1
             t1 = tm;
@@ -342,7 +391,7 @@ inline int v2m_project1(V2M_FIELD_ARGS, int a, int b, float* p, float rad) {
 inline int v2m_project2(V2M_FIELD_ARGS, int a, int b, int c, float* p, float rad) {
     float q[3] = { p[0], p[1], p[2] };
 
-    if (gm < 0) {
+    if (V2M_SDF_ON(gm)) {
         // analytic fields: the junction a|b|c is where psi_ab = psi_ac = psi_bc = 0,
         // any two of them. Exact CSG (min / max) makes T-junctions -- one surface
         // running straight through, as where a cylinder crosses a sphere's

@@ -64,6 +64,9 @@ struct CoarseCDT {
     std::vector<int> point_orig;                // v2mesh node index, -1 = new
     std::vector<unsigned char> point_failed;    // smoothing: last move attempt failed ...
     std::vector<uint64_t> point_sig;            // ... on the patch with this signature
+    // each tet's minimum dihedral, kept from pass to pass (-1: to compute): a pass
+    // changes few tets, and every pass starts from all of them
+    std::vector<double> qual;
     int64_t numPoints() const {
         return static_cast<int64_t>(points.size() / 3);
     }
@@ -315,6 +318,8 @@ static void compact_dead_cpu(CoarseCDT& m, const std::vector<char>& dead) {
     {
         std::vector<int> tets(static_cast<size_t>(k) * 4), lab(static_cast<size_t>(k));
         std::vector<unsigned char> mk(static_cast<size_t>(k) * 4);
+        std::vector<double> qual(static_cast<size_t>(k));
+        m.qual.resize(static_cast<size_t>(nt), -1.0);
         #pragma omp parallel for schedule(static)
 
         for (int64_t t = 0; t < nt; ++t) {
@@ -330,8 +335,10 @@ static void compact_dead_cpu(CoarseCDT& m, const std::vector<char>& dead) {
             }
 
             lab[w] = m.tet_label[t];
+            qual[w] = m.qual[t];
         }
 
+        m.qual.swap(qual);
         m.tets.swap(tets);
         m.tet_face_marker.swap(mk);
         m.tet_label.swap(lab);
@@ -542,6 +549,8 @@ static void quality_report(const CoarseCDT& m, const char* tag) {
 // remapping tet_neigh through oldToNew and rebuilding point_tet.
 static void compact_tets_32(CoarseCDT& m, const std::vector<int>& oldToNew, int nNew) {
     const int64_t nt = m.numTets();
+    std::vector<double> qual(static_cast<size_t>(nNew));
+    m.qual.resize(static_cast<size_t>(nt), -1.0);
     std::vector<int> tets(static_cast<size_t>(nNew) * 4);
     std::vector<int> label(static_cast<size_t>(nNew));
     std::vector<int> neigh(static_cast<size_t>(nNew) * 4);
@@ -564,8 +573,10 @@ static void compact_tets_32(CoarseCDT& m, const std::vector<int>& oldToNew, int 
         }
 
         label[nT] = m.tet_label[t];
+        qual[nT] = m.qual[t];
     }
 
+    m.qual.swap(qual);
     m.tets.swap(tets);
     m.tet_label.swap(label);
     m.tet_neigh.swap(neigh);
@@ -576,15 +587,22 @@ static void compact_tets_32(CoarseCDT& m, const std::vector<int>& oldToNew, int 
 // Per-tet minimum dihedral angle (deg), computed in parallel. The optimisation
 // passes all scan every tet for slivers; b2m_tet_min_dihedral (6 acos per tet) is
 // their dominant cost, so each pass computes it once up front.
-static void tet_quality_par(const CoarseCDT& m, std::vector<double>& q) {
+static void tet_quality_par(CoarseCDT& m, std::vector<double>& q) {
     const int64_t nt = m.numTets();
     const double* P = m.points.data();
     q.resize(static_cast<size_t>(nt));
+    m.qual.resize(static_cast<size_t>(nt), -1.0);
     #pragma omp parallel for schedule(static)
 
     for (int64_t t = 0; t < nt; ++t) {
-        const int* tv = &m.tets[4 * t];
-        q[static_cast<size_t>(t)] = b2m_tet_min_dihedral(&P[3 * tv[0]], &P[3 * tv[1]], &P[3 * tv[2]], &P[3 * tv[3]]);
+        double& c = m.qual[static_cast<size_t>(t)];
+
+        if (c < 0.0) {
+            const int* tv = &m.tets[4 * t];
+            c = b2m_tet_min_dihedral(&P[3 * tv[0]], &P[3 * tv[1]], &P[3 * tv[2]], &P[3 * tv[3]]);
+        }
+
+        q[static_cast<size_t>(t)] = c;
     }
 }
 
@@ -643,6 +661,137 @@ static int edge_ring(const CoarseCDT& m, int s, int u, int v, int* out, int cap)
 // disjoint (applying a flip rewrites its outside neighbours' back-pointers); (3)
 // applies them serially (O(1) each) and compacts. Keeps tet_neigh/tet_face_marker/
 // tet_label consistent; rebuilds point_tet. Returns the number of flips applied.
+// old -> new tet index with the dead ones dropped (-1); returns the new count
+static int survivors(const std::vector<char>& dead, std::vector<int>& oldToNew) {
+    const int64_t nt = static_cast<int64_t>(dead.size());
+    oldToNew.assign(static_cast<size_t>(nt) + 1, 0);
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t t = 0; t < nt; ++t) {
+        oldToNew[t] = dead[t] ? 0 : 1;
+    }
+
+    prefix_sum(oldToNew);
+    const int w = oldToNew[nt];
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t t = 0; t < nt; ++t)
+        if (dead[t]) {
+            oldToNew[t] = -1;
+        }
+
+    oldToNew.resize(static_cast<size_t>(nt));
+    return w;
+}
+
+// the tets t (ascending) with pred(t), found in parallel
+template <class Pred>
+static std::vector<int> tets_where(int64_t nt, const Pred& pred) {
+    std::vector<std::vector<int>> part;
+#ifdef _OPENMP
+    part.resize(static_cast<size_t>(omp_get_max_threads()));
+#else
+    part.resize(1);
+#endif
+    #pragma omp parallel
+    {
+#ifdef _OPENMP
+        std::vector<int>& mine = part[static_cast<size_t>(omp_get_thread_num())];
+#else
+        std::vector<int>& mine = part[0];
+#endif
+        #pragma omp for schedule(static)
+
+        for (int64_t t = 0; t < nt; ++t)
+            if (pred(t)) {
+                mine.push_back(static_cast<int>(t));
+            }
+    }
+    std::vector<int> r;
+
+    for (const std::vector<int>& q : part) {
+        r.insert(r.end(), q.begin(), q.end());
+    }
+
+    return r;
+}
+
+// compact_dead_cpu after a small change: the adjacency of the first nt0 tets is
+// valid, the tets from nt0 on are new (no adjacency yet). Only the faces of the new
+// tets and those that faced a dead one are matched; the rest is renumbered. The
+// same result as the full rebuild (V2M_OPT_CHECK_ADJ=1 compares them).
+static void compact_dead_local(CoarseCDT& m, const std::vector<char>& dead, int64_t nt0) {
+    const int64_t nt = m.numTets();
+    std::vector<int> open = tets_where(nt, [&](int64_t t) {
+        if (dead[t] || t >= nt0) {
+            return !dead[t];
+        }
+
+        for (int f = 0; f < 4; ++f) {
+            const int nb = m.tet_neigh[4 * t + f];
+
+            if (nb >= 0 && dead[nb]) {
+                return true;
+            }
+        }
+
+        return false;
+    });
+    struct Rec {
+        std::array<int, 3> k;
+        int e;
+    };
+    std::vector<int> oldToNew;
+    const int w = survivors(dead, oldToNew);
+    std::vector<Rec> rec;
+
+    for (int t : open)
+        for (int f = 0; f < 4; ++f) {
+            const int nb = m.tet_neigh[4 * static_cast<int64_t>(t) + f];
+
+            if (t >= nt0 || (nb >= 0 && dead[nb])) {
+                const int* v = &m.tets[4 * static_cast<int64_t>(t)];
+                rec.push_back({ face_key(v[(f + 1) & 3], v[(f + 2) & 3], v[(f + 3) & 3]), 4 * oldToNew[t] + f });
+            }
+        }
+
+    std::sort(rec.begin(), rec.end(), [](const Rec& x, const Rec& y) {
+        return x.k < y.k || (x.k == y.k && x.e < y.e);
+    });
+    compact_tets_32(m, oldToNew, w);
+
+    for (size_t i = 0; i + 1 < rec.size();) {
+        if (rec[i].k != rec[i + 1].k) {
+            ++i;
+            continue;
+        }
+
+        m.tet_neigh[rec[i].e] = rec[i + 1].e >> 2;
+        m.tet_neigh[rec[i + 1].e] = rec[i].e >> 2;
+        size_t j = i + 2;
+
+        while (j < rec.size() && rec[j].k == rec[i].k) {
+            ++j;    // skip extra (non-manifold) occurrences
+        }
+
+        i = j;
+    }
+
+    m.point_marker.resize(static_cast<size_t>(m.numPoints()), 0);
+
+    if (std::getenv("V2M_OPT_CHECK_ADJ")) {   // debug: against a full rebuild
+        CoarseCDT c = m;
+        compact_dead_cpu(c, std::vector<char>(static_cast<size_t>(c.numTets()), 0));
+        size_t diff = 0;
+
+        for (size_t i = 0; i < c.tet_neigh.size(); ++i) {
+            diff += c.tet_neigh[i] != m.tet_neigh[i];
+        }
+
+        V2M_FPRINTF(stderr, "[compact] local adjacency vs full rebuild: %zu of %zu entries differ\n", diff, c.tet_neigh.size());
+    }
+}
+
 static int remove_slivers_32(CoarseCDT& m, int max_passes, bool verbose) {
     const bool prof = std::getenv("V2M_OPT_PROFILE") != nullptr;
     double f_q = 0, f_prop = 0, f_sort = 0, f_apply = 0, f_comp = 0;
@@ -867,7 +1016,7 @@ static int remove_slivers_32(CoarseCDT& m, int max_passes, bool verbose) {
         });
 
         flap(f_sort);
-        std::vector<char> claim(static_cast<size_t>(nt), 0), freed(static_cast<size_t>(nt), 0);
+        std::vector<char> claim(props.empty() ? 0 : static_cast<size_t>(nt), 0);
         int flips = 0;
         auto tri = [](int x, int y, int z) {
             std::array<int, 3> a3{ { x, y, z } };
@@ -981,13 +1130,13 @@ static int remove_slivers_32(CoarseCDT& m, int max_passes, bool verbose) {
                 }
             }
 
-            freed[fl.ot[2]] = 1;
             freed_all[fl.ot[2]] = 1;
             q[static_cast<size_t>(fl.ot[2])] = 180.0;   // never a candidate again
 
             for (int nn = 0; nn < 2; ++nn) {
                 const int* w = &m.tets[4 * slot[nn]];
                 q[static_cast<size_t>(slot[nn])] = b2m_tet_min_dihedral(&P[3 * w[0]], &P[3 * w[1]], &P[3 * w[2]], &P[3 * w[3]]);
+                m.qual[static_cast<size_t>(slot[nn])] = q[static_cast<size_t>(slot[nn])];
             }
 
             ++flips;
@@ -1006,14 +1155,8 @@ static int remove_slivers_32(CoarseCDT& m, int max_passes, bool verbose) {
     }
 
     if (total > 0) {   // compact away the freed slots once, remapping tet_neigh
-        std::vector<int> oldToNew(static_cast<size_t>(nt), -1);
-        int w = 0;
-
-        for (int64_t t = 0; t < nt; ++t)
-            if (!freed_all[t]) {
-                oldToNew[t] = w++;
-            }
-
+        std::vector<int> oldToNew;
+        const int w = survivors(freed_all, oldToNew);
         compact_tets_32(m, oldToNew, w);
         flap(f_comp);
     }
@@ -1165,8 +1308,10 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
         double best = cur, bestpos[3] = { cur0[0], cur0[1], cur0[2] };
         static const double alphas[3] = { 1.0, 0.6, 0.3 };
         const int deg = vs[v + 1] - vs[v];
-        std::vector<signed char> sgn(static_cast<size_t>(deg));
-        std::vector<signed char> lv(static_cast<size_t>(deg));
+        signed char sbuf[256];
+        std::vector<signed char> sbig(deg > 128 ? 2 * static_cast<size_t>(deg) : 0);
+        signed char* sgn = deg > 128 ? sbig.data() : sbuf;
+        signed char* lv = sgn + deg;
 
         for (int i = 0; i < deg; ++i) {
             const int t = vt[vs[v] + i];
@@ -1294,9 +1439,42 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
             return (x << 32) | static_cast<uint32_t>(v);   // unique
         };
         std::vector<int> ncol(cands.size(), -1);
+        // each candidate's candidate neighbours, once: a round then reads a short
+        // list instead of walking the whole star again
+        std::vector<int64_t> cof(static_cast<size_t>(nv), 0);
+        std::vector<int> cdeg(static_cast<size_t>(nv), 0);
+        int64_t ncof = 0;
+
+        for (int v : cands) {
+            cof[v] = ncof;
+            ncof += 3 * static_cast<int64_t>(vs[v + 1] - vs[v]);
+        }
+
+        std::unique_ptr<int[]> cnbr(new int[static_cast<size_t>(ncof) + 1]);
+        #pragma omp parallel for schedule(monotonic: dynamic, 256)
+
+        for (int64_t ci = 0; ci < static_cast<int64_t>(cands.size()); ++ci) {
+            const int v = cands[ci];
+            int* L = cnbr.get() + cof[v];
+            int nl = 0;
+
+            for (int i = vs[v]; i < vs[v + 1]; ++i) {
+                const int* tv = &m.tets[4 * vt[i]];
+
+                for (int k = 0; k < 4; ++k)
+                    if (tv[k] != v && iscand[tv[k]]) {
+                        L[nl++] = tv[k];
+                    }
+            }
+
+            std::sort(L, L + nl);
+            cdeg[v] = static_cast<int>(std::unique(L, L + nl) - L);
+        }
 
         while (!cands.empty()) {
-            #pragma omp parallel for schedule(monotonic: dynamic, 256)
+            // (the last rounds and colours hold a few vertices: on one thread, as waking
+            // the team costs more than they do -- a lot more on a busy machine)
+            #pragma omp parallel for schedule(monotonic: dynamic, 256) if (cands.size() > 1024)
 
             for (int64_t ci = 0; ci < static_cast<int64_t>(cands.size()); ++ci) {
                 const int v = cands[ci];
@@ -1305,28 +1483,18 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
                 uint64_t usedmask = 0;
                 int big = -1;
 
-                for (int i = vs[v]; i < vs[v + 1] && top; ++i) {
-                    const int* tv = &m.tets[4 * vt[i]];
+                for (int64_t i = cof[v]; i < cof[v] + cdeg[v]; ++i) {
+                    const int w = cnbr[i], cw = color[w];
 
-                    for (int k = 0; k < 4; ++k) {
-                        const int w = tv[k];
-
-                        if (w == v) {
-                            continue;
+                    if (cw >= 0) {
+                        if (cw < 64) {
+                            usedmask |= (1ULL << cw);
+                        } else {
+                            big = std::max(big, cw);
                         }
-
-                        const int cw = color[w];
-
-                        if (cw >= 0) {
-                            if (cw < 64) {
-                                usedmask |= (1ULL << cw);
-                            } else {
-                                big = std::max(big, cw);
-                            }
-                        } else if (iscand[w] && prio(w) > pv) {
-                            top = false;
-                            break;
-                        }
+                    } else if (prio(w) > pv) {
+                        top = false;
+                        break;
                     }
                 }
 
@@ -1364,7 +1532,7 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
                 byColor[ncol[ci]].push_back(cands[ci]);
             }
 
-            #pragma omp parallel for schedule(static)
+            #pragma omp parallel for schedule(static) if (cands.size() > 16384)
 
             for (int64_t ci = 0; ci < static_cast<int64_t>(cands.size()); ++ci) {
                 if (ncol[ci] >= 0) {
@@ -1387,7 +1555,7 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
         for (size_t c = 0; c < byColor.size(); ++c) {
             const std::vector<int>& vc = byColor[c];
             const int n = static_cast<int>(vc.size());
-            #pragma omp parallel for schedule(monotonic: dynamic, 256) reduction(+:pmoved)
+            #pragma omp parallel for schedule(monotonic: dynamic, 64) reduction(+:pmoved) if (n > 256)
 
             for (int i = 0; i < n; ++i) {
                 const int v = vc[i];
@@ -1415,6 +1583,7 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
 
             for (int i = vs[v]; i < vs[v + 1]; ++i) {
                 const int* tv = &m.tets[4 * vt[i]];
+                m.qual[static_cast<size_t>(vt[i])] = -1.0;   // (benign same-value writes)
 
                 for (int k = 0; k < 4; ++k) {
                     dirty[tv[k]] = 1;
@@ -1485,31 +1654,31 @@ static int flip_23(CoarseCDT& m, bool verbose) {
         std::vector<double> qt;
         tet_quality_par(m, qt);   // tets are not modified in place here (new ones appended)
 
-        for (int64_t t = 0; t < nt; ++t) {
+        // both tets of a flippable pair must include a sliver-ish one; the pair is
+        // also visited from the neighbour, so skipping the others is exact
+        const std::vector<int> cand = tets_where(nt, [&](int64_t t) {
+            if (qt[static_cast<size_t>(t)] < kSliver) {
+                return true;
+            }
+
+            for (int f = 0; f < 4; ++f) {
+                const int nb = m.tet_neigh[4 * t + f];
+
+                if (nb > (int)t && qt[static_cast<size_t>(nb)] < kSliver) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
+
+        for (int64_t t : cand) {
             if (touched[t]) {
                 continue;
             }
 
             const int* tv = &m.tets[4 * t];
             const double dq_t = qt[static_cast<size_t>(t)];
-
-            if (dq_t >= kSliver) {
-                // both tets of a flippable pair must include a sliver-ish one; the
-                // pair is also visited from the neighbour, so skipping is exact
-                bool anybad = false;
-
-                for (int f = 0; f < 4; ++f) {
-                    const int nb = m.tet_neigh[4 * t + f];
-
-                    if (nb > (int)t && qt[static_cast<size_t>(nb)] < kSliver) {
-                        anybad = true;
-                    }
-                }
-
-                if (!anybad) {
-                    continue;
-                }
-            }
 
             for (int f = 0; f < 4; ++f) {
                 int nb = m.tet_neigh[4 * t + f];
@@ -1593,7 +1762,7 @@ static int flip_23(CoarseCDT& m, bool verbose) {
         }
 
         dead.resize(static_cast<size_t>(m.numTets()), 0);
-        compact_dead_cpu(m, dead);       // rebuilds tet_neigh from scratch
+        compact_dead_local(m, dead, nt);
         recompute_face_markers(m);
         total += flips;
 
@@ -1908,6 +2077,10 @@ static int collapse_interior(CoarseCDT& m, bool verbose) {
             }
         }
 
+        for (int s2 = vs[d]; s2 < vs[d + 1]; ++s2) {
+            m.qual[static_cast<size_t>(vt[s2])] = -1.0;   // rewritten (or dead)
+        }
+
         removedv[d] = 1;
         ++collapses;
     }
@@ -2003,13 +2176,9 @@ static int flatten_kites(CoarseCDT& m, double qmax, const LSet& lset, bool verbo
     const int64_t nt = m.numTets();
     std::vector<double> q;
     tet_quality_par(m, q);
-    std::vector<int> cand;
-
-    for (int64_t t = 0; t < nt; ++t)
-        if (q[t] < qmax) {
-            cand.push_back(static_cast<int>(t));
-        }
-
+    std::vector<int> cand = tets_where(nt, [&](int64_t t) {
+        return q[t] < qmax;
+    });
     std::sort(cand.begin(), cand.end(), [&](int a, int b) {
         return q[a] < q[b] || (q[a] == q[b] && a < b);
     });
@@ -2144,7 +2313,7 @@ static int flatten_kites(CoarseCDT& m, double qmax, const LSet& lset, bool verbo
     }
 
     if (ndel > 0) {
-        compact_dead_cpu(m, dead);
+        compact_dead_local(m, dead, nt);
     }
 
     if (ndel > 0 || nrel > 0) {
@@ -2180,17 +2349,14 @@ static int insert_steiner_slivers(CoarseCDT& m, bool verbose) {
         return b2m_tet_min_dihedral(&P[3 * a], &P[3 * b], &P[3 * c], d);
     };
 
-    for (int64_t s = 0; s < nt; ++s) {
+    for (int64_t s : tets_where(nt, [&](int64_t t) {
+    return qt[static_cast<size_t>(t)] < kSliver;
+    })) {
         if (touched[s]) {
             continue;
         }
 
-        const int* sv = &m.tets[4 * s];
         double oldq = qt[static_cast<size_t>(s)];
-
-        if (oldq >= kSliver) {
-            continue;
-        }
 
         // fattest same-label interior face-neighbour F
         int F = -1, lab = m.tet_label[s];
@@ -2320,7 +2486,7 @@ static int insert_steiner_slivers(CoarseCDT& m, bool verbose) {
     }
 
     dead.resize(static_cast<size_t>(m.numTets()), 0);
-    compact_dead_cpu(m, dead);
+    compact_dead_local(m, dead, nt);
     recompute_face_markers(m);
 
     if (verbose) V2M_FPRINTF(stderr, "[steiner] %zu sliver insertions -> %lld tets\n",
@@ -2912,13 +3078,26 @@ size_t optimize_mesh(TetOut& out, Nodes& nd, const OptParams& prm, OptStats& os,
     int rel = 0;   // the exact predicate's sign against b2m_orient3d's (its convention), from the least flat tet
     {
         double big = 0;
+        #pragma omp parallel
+        {
+            double mine = 0;
+            #pragma omp for schedule(static) nowait
 
-        for (int64_t t = 0; t < nt; ++t) {
+            for (int64_t t = 0; t < nt; ++t) {
+                const int* v = &m.tets[4 * t];
+                const double o = b2m_orient3d(&m.points[3 * v[0]], &m.points[3 * v[1]], &m.points[3 * v[2]], &m.points[3 * v[3]]);
+                mine = std::max(mine, std::fabs(o));
+            }
+
+            #pragma omp critical
+            big = std::max(big, mine);
+        }
+
+        for (int64_t t = 0; t < nt && rel == 0 && big > 0; ++t) {
             const int* v = &m.tets[4 * t];
             const double o = b2m_orient3d(&m.points[3 * v[0]], &m.points[3 * v[1]], &m.points[3 * v[2]], &m.points[3 * v[3]]);
 
-            if (std::fabs(o) > std::fabs(big)) {
-                big = o;
+            if (std::fabs(o) == big) {
                 const double* a = &m.points[3 * v[0]], *b = &m.points[3 * v[1]], *c = &m.points[3 * v[2]], *d = &m.points[3 * v[3]];
                 rel = ::orient3d(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]) * (o > 0 ? 1 : -1);
             }
@@ -2959,6 +3138,7 @@ size_t optimize_mesh(TetOut& out, Nodes& nd, const OptParams& prm, OptStats& os,
 
     if (vcap <= 0.0) {
         const double* P = m.points.data();
+        #pragma omp parallel for schedule(static) reduction(max : vcap)
 
         for (int64_t t = 0; t < m.numTets(); ++t) {
             const int* v = &m.tets[4 * t];
@@ -2985,6 +3165,7 @@ size_t optimize_mesh(TetOut& out, Nodes& nd, const OptParams& prm, OptStats& os,
         }
     }
 
+    m.qual.clear();   // (the refinement above does not keep it)
     g_opt_guard = prm.q > 0.0;
     g_opt_q = prm.q;
     g_opt_vmax = vcap;

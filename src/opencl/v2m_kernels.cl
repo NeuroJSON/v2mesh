@@ -146,26 +146,60 @@ __kernel void k_neighbors(V2mHash H, __global const float* hn, __global const fl
                           __global const float* Ps, float t, float skin, int n, __global int* nbr, __global int* nnb) {
     __local float lds[V2M_NBR_WG * V2M_K];   // launched with V2M_NBR_WG work-items
     __local int lids[V2M_NBR_WG * V2M_K];
-    const int i = get_global_id(0), lid = get_local_id(0);
+    const int s = get_global_id(0), lid = get_local_id(0);
 
-    if (i >= n) {
+    if (s >= n) {
         return;
     }
 
+    const int i = sorted[s];   // bin order: a work-group's nodes scan the same bins
     v2m_neighbors(&H, hn, P, lab, typ, cstart, sorted, Ps, t, skin, i, nbr, nnb, lds + lid, lids + lid, V2M_NBR_WG);
 }
 
 // ---- force / move -----------------------------------------------------------------
-__kernel void k_force(__global const float* hn, __global const float* P, __global const uchar* typ,
-                      __global const int* nbr, __global const int* nnb, float fscale, float fsurf, int n,
-                      __global float* F) {
+// x, y, z, h of each node in one float4 (h < 0: not an interior node), so a bar
+// costs k_force one fetch instead of three
+__kernel void k_pack(__global const float* hn, __global const float* P, __global const uchar* typ, int n,
+                     __global float4* Q) {
+    const int i = get_global_id(0);
+
+    if (i < n) {
+        Q[i] = (float4)(P[3 * i], P[3 * i + 1], P[3 * i + 2], typ[i] == V2M_INTERIOR ? hn[i] : -hn[i]);
+    }
+}
+
+// v2m_force on the packed nodes: the same arithmetic, bar by bar
+__kernel void k_force(__global const float4* Q, __global const int* nbr, __global const int* nnb, float fscale,
+                      float fsurf, int n, __global float4* F) {
     const int i = get_global_id(0);
 
     if (i >= n) {
         return;
     }
 
-    v2m_force(hn, P, typ, nbr, nnb, fscale, fsurf, i, F + 4 * i);
+    const float4 p = Q[i];
+    const float hi = fabs(p.w);
+    const int nb = nnb[i];
+    float fx = 0.0f, fy = 0.0f, fz = 0.0f, fn = 0.0f;
+
+    for (int k = 0; k < nb; ++k) {
+        const float4 q = Q[nbr[i * V2M_K + k]];
+        const float ex = p.x - q.x, ey = p.y - q.y, ez = p.z - q.z;
+        const float l = sqrt(ex * ex + ey * ey + ez * ez);
+        const float l0 = ((p.w < 0.0f && q.w < 0.0f) ? fsurf : fscale) * 0.5f * (hi + fabs(q.w));
+
+        if (l >= l0 || l <= 0.0f) {
+            continue;
+        }
+
+        const float f = (l0 - l) / l;
+        fx += f * ex;
+        fy += f * ey;
+        fz += f * ez;
+        fn += 1.0f;
+    }
+
+    F[i] = (float4)(fx, fy, fz, fn);
 }
 
 __kernel void k_move(V2M_KFIELD_ARGS, V2M_DIMS_ARGS, __global const float* hvox, __global const float* F, float dt,

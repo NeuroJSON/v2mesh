@@ -17,6 +17,13 @@
 // its labels owns a SLOT of 8^3 values. The interface between labels a and b is
 // the zero set of psi_ab = phi_a - phi_b.
 
+// a function the device compiler must not inline: v2m_phi_cell, inlined at each of
+// k_move's ~100 lookups, made a first build of the program take 30-40 s (3 s now;
+// the kernel runs as fast). The host: inline as the rest.
+#ifndef V2M_NOINLINE
+    #define V2M_NOINLINE inline
+#endif
+
 #define V2M_BS   8          // brick side (voxels)
 #define V2M_SLOT 512        // 8^3 values per (brick, label) slot
 #define V2M_BL   16         // max labels per brick (a 17-label TPM needs 16 near deep nuclei)
@@ -156,7 +163,7 @@ inline float v2m_phi_vox(V2mDims d, V2M_G const ushort* L, V2M_G const int* bl_c
 // of the corner index -> +i, bit 1 -> +j, bit 2 -> +k). When the cell lies in one
 // brick (7 of 8 cells per axis) the slot is looked up ONCE instead of per corner:
 // the move / trap stage does hundreds of these per interface node per step.
-inline void v2m_phi_cell(V2mDims d, V2M_G const ushort* L, V2M_G const int* bl_cnt, V2M_G const ushort* bl_lab,
+V2M_NOINLINE void v2m_phi_cell(V2mDims d, V2M_G const ushort* L, V2M_G const int* bl_cnt, V2M_G const ushort* bl_lab,
                         V2M_G const int* bl_slot, V2M_G const float* phi, int l, int i0, int j0, int k0, float* c) {
     if (i0 >= 0 && j0 >= 0 && k0 >= 0 && i0 + 1 < d.nx && j0 + 1 < d.ny && k0 + 1 < d.nz && (i0 >> 3) == ((i0 + 1) >> 3) &&
             (j0 >> 3) == ((j0 + 1) >> 3) && (k0 >> 3) == ((k0 + 1) >> 3)) {
