@@ -36,6 +36,10 @@
 #include "v2m_omp.h"
 #include "v2m_particles.h"
 
+#ifdef V2M_HAS_OPENCL
+    #include "v2m_meshcl.h"
+#endif
+
 #ifdef V2M_HAS_CDT
     #include "implicit_point.h"   // exact orient3d (Attene's predicates, third_party/cdt)
 #endif
@@ -353,8 +357,13 @@ static void compact_dead_cpu(CoarseCDT& m, const std::vector<char>& dead) {
     // equal neighbours -- a hash map over every face was the serial bottleneck of the
     // flip/collapse passes on large meshes. A face met more than twice (invalid)
     // pairs its first two occurrences, as before.
-    m.tet_neigh.assign(static_cast<size_t>(k) * 4, -1);
-    {
+    bool have_adj = false;
+#ifdef V2M_HAS_OPENCL
+    have_adj = mcl_on(MCL_ADJ) && mcl_adjacency(m.tets, m.numPoints(), m.tet_neigh);
+#endif
+
+    if (!have_adj) {
+        m.tet_neigh.assign(static_cast<size_t>(k) * 4, -1);
         // v2mesh: faces bucketed by their smallest vertex (counting sort, linear)
         // and matched inside each small bucket in parallel -- same pairing as the
         // global par_sort of all faces it replaces. The sorted face key is computed
@@ -1207,6 +1216,27 @@ static int smooth_interior(CoarseCDT& m, int passes, bool verbose) {
     std::vector<char> bnd;
     std::vector<int> vs, vt;
     boundary_vertices(m, bnd);   // v2mesh: parallel setup
+#ifdef V2M_HAS_OPENCL
+    if (mcl_on(MCL_SMOOTH) && g_opt_vmax > 0.0) {
+        for (int v = 0; v < nv && v < static_cast<int>(m.point_marker.size()); ++v) {
+            bnd[v] |= m.point_marker[v];
+        }
+
+        if (m.point_failed.size() != static_cast<size_t>(nv)) {
+            m.point_failed.assign(static_cast<size_t>(nv), 0);
+            m.point_sig.assign(static_cast<size_t>(nv), 0);
+        }
+
+        int nm = 0;
+
+        if (mcl_smooth(m.points, m.tets, bnd, g_opt_vmax, passes, m.qual, m.point_failed, m.point_sig, nm)) {
+            return nm;
+        }
+
+        m.qual.assign(static_cast<size_t>(m.numTets()), -1.0);   // (it may have stopped half-way)
+        m.point_failed.assign(static_cast<size_t>(nv), 0);
+    }
+#endif
     build_v2t(m, vs, vt);
     #pragma omp parallel for schedule(static)
 

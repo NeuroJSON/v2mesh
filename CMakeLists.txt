@@ -105,12 +105,13 @@ endif()
 message(STATUS "OpenCL (GPU path): ${V2M_USE_OPENCL}")
 
 if(V2M_USE_OPENCL)
-    target_sources(v2m_core PRIVATE src/opencl/v2m_cl_host.cpp src/opencl/v2m_cl_loader.cpp src/v2m_gpu.cpp src/v2m_gdel.cpp)
+    target_sources(v2m_core PRIVATE src/opencl/v2m_cl_host.cpp src/opencl/v2m_cl_loader.cpp src/v2m_gpu.cpp src/v2m_gdel.cpp src/v2m_meshcl.cpp)
     target_include_directories(v2m_core PUBLIC ${V2M_OPENCL_INCLUDE_DIR})
     # the kernels embedded in the binary (v2m_cl_sources.h)
     set(_cl_dir ${CMAKE_CURRENT_SOURCE_DIR}/src/opencl)
     set(_cl_files ${_cl_dir}/v2m_grid_body.cl ${_cl_dir}/v2m_sdf_body.cl ${_cl_dir}/v2m_seed_body.cl ${_cl_dir}/v2m_particle_body.cl
-                  ${_cl_dir}/v2m_kernels.cl ${_cl_dir}/v2m_del_body.cl ${_cl_dir}/v2m_del_kernels.cl)
+                  ${_cl_dir}/v2m_kernels.cl ${_cl_dir}/v2m_del_body.cl ${_cl_dir}/v2m_del_kernels.cl
+                  ${_cl_dir}/v2m_mesh_kernels.cl ${_cl_dir}/v2m_check_kernels.cl)
     add_custom_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/gen/v2m_cl_sources.h
         COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gen/v2m_cl_sources.h -DSRC=${_cl_dir}

@@ -33,6 +33,7 @@ inline int omp_get_thread_num() {
 #include "delaunay.h"
 #include "v2m_omp.h"
 #include "v2m_gdel.h"
+#include "v2m_meshcl.h"
 
 namespace tn {
 
@@ -263,6 +264,9 @@ static int g_del_device = -2;
 
 void set_gpu_delaunay(int device) {
     g_del_device = device;
+#ifdef V2M_HAS_OPENCL
+    mcl_set_device(device);
+#endif
 }
 
 // `live` persists across repair rounds: nullptr or rebuild -> a fresh Delaunay of
@@ -717,6 +721,13 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
     auto node_labels = [&](uint32_t v, int* out) {
         return node_label_set(nd, v, out);
     };
+    std::vector<int> dlab;   // the device's labels (a full round)
+#ifdef V2M_HAS_OPENCL
+    if (!inc && !use_cc && mcl_on(MCL_CHECK) && !mcl_labels(g, nd, voxel_mode, tin.getTetNodes(0), nt, dlab)) {
+        dlab.clear();
+    }
+
+#endif
     #pragma omp parallel for schedule(monotonic: dynamic, 4096)
 
     for (int64_t t = 0; t < nt; ++t) {
@@ -728,6 +739,12 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
         std::memcpy(&tc.node[4 * t], tin.getTetNodes(static_cast<uint64_t>(t) * 4), 4 * sizeof(uint32_t));
         conflict[t] = 0;
         tc.peel[t] = -1;
+
+        if (!dlab.empty()) {
+            conflict[t] = dlab[t] >= 0 && (dlab[t] >> 30);
+            tl[t] = dlab[t] < 0 ? -1 : dlab[t] & 0x3FFFFFFF;
+            continue;
+        }
 
         if (tin.isGhost(static_cast<uint64_t>(t))) {
             continue;
@@ -1487,7 +1504,17 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
         local_edges = static_cast<int64_t>(etets.size()) < nt / 8;
     }
 
-    if (local_edges) {
+    bool dev_edges = false;
+#ifdef V2M_HAS_OPENCL
+    dev_edges = !local_edges && mcl_on(MCL_CHECK) && mcl_bad_edges(g, nd, voxel_mode, tin.getTetNodes(0), tl, badlist);
+#endif
+
+    if (dev_edges) {
+        bad_edges = badlist.size();
+        ecache.e.clear();   // (no list of all edges: a later full CPU round tests them all)
+        ecache.out.clear();
+        ecache.P.clear();
+    } else if (local_edges) {
         std::vector<std::vector<std::pair<int, int>>> part(static_cast<size_t>(omp_get_max_threads()));
         std::vector<char> oldend;
 
@@ -3916,6 +3943,14 @@ static void mesh_quality(const Grid& g, const Nodes& nd, const TetOut& m, TetSta
 
 void tessellate(const Grid& g, Nodes& nd, bool voxel_mode, int max_repair, TetOut& m, TetStats& st, int smooth,
                 bool opt, double q, bool surface_only, const SurfSmoothParams* ss) {
+#ifdef V2M_HAS_OPENCL
+    struct DeviceBuffers {   // freed on every way out (a MATLAB / Python session lives on)
+        ~DeviceBuffers() {
+            mcl_release();
+        }
+    } device_buffers;
+    (void)device_buffers;
+#endif
     // put near-interface interior nodes on the interface before the first Delaunay,
     // so the repairs only ever ADD nodes and every round stays incremental
     // (V2M_PROMOTE=1 restores the in-repair promotions)
