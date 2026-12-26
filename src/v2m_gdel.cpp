@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -100,6 +101,25 @@ std::vector<std::array<uint32_t, 4>> canonical_tets(const ::TetMesh& m) {
 
     std::sort(T.begin(), T.end());
     return T;
+}
+
+// n elements of v, zeroed, with room for `room` in all: the pages are touched in
+// parallel first (the system clears them on the first touch, and a plain resize
+// does that on one thread), and the room spares the CPU insertions that follow a
+// copy of the whole mesh when the first new tet does not fit
+template <typename T>
+void resize_warm(std::vector<T>& v, size_t n, size_t room) {
+    v.clear();
+    v.reserve(room);
+    volatile char* p = reinterpret_cast<volatile char*>(v.data());
+    const int64_t bytes = static_cast<int64_t>(n * sizeof(T));
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t b = 0; b < bytes; b += 4096) {
+        p[b] = 0;
+    }
+
+    v.resize(n);
 }
 
 struct Prog {
@@ -276,7 +296,8 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
             }
     };
     size_t nt = 0;
-    std::vector<uint32_t> node, neigh, loc;
+    std::unique_ptr<uint32_t[]> neigh;
+    std::vector<uint32_t> loc;
 
     // any OpenCL failure on the way (the device out of memory, a lost context...):
     // release what was allocated and let the caller run the exact CPU Delaunay
@@ -411,11 +432,14 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
         st.ms_gpu = since(t0);
         t0 = clk::now();
 
-        node.resize(nt * 4);
-        neigh.resize(nt * 4);
+        const size_t room = nt + nt / 16 + 4096;
+        resize_warm(tm.tet_node, nt * 4, room * 4);
+        resize_warm(tm.tet_neigh, nt * 4, room * 4);
+        resize_warm(tm.mark_tetrahedra, nt, room);
+        neigh.reset(new uint32_t[nt * 4]);
         loc.resize(n);
-        ctx.read(dNode, node.data(), nt * 16);
-        ctx.read(dNeigh, neigh.data(), nt * 16);
+        ctx.read(dNode, tm.tet_node.data(), nt * 16);
+        ctx.read(dNeigh, neigh.get(), nt * 16);
         ctx.read(dState, state.data(), n);
         ctx.read(dLoc, loc.data(), static_cast<size_t>(n) * 4);
         release_all();
@@ -425,26 +449,48 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
         return false;
     }
 
-    tm.tet_node.resize(nt * 4);
-    tm.tet_neigh.resize(nt * 4);
+    // the neighbours widened, a tet of each vertex (any), and the dead slots by blocks
+    const uint32_t* node = tm.tet_node.data();
+    const int64_t blk = 1 << 16, nblk = (static_cast<int64_t>(nt) + blk - 1) / blk;
+    std::vector<std::vector<uint64_t>> dead(static_cast<size_t>(nblk));
     #pragma omp parallel for schedule(static)
 
-    for (int64_t e = 0; e < static_cast<int64_t>(nt * 4); ++e) {
-        tm.tet_node[e] = node[e];
-        tm.tet_neigh[e] = neigh[e];
-    }
-
-    tm.mark_tetrahedra.assign(nt, 0);
-
-    for (size_t t = 0; t < nt; ++t) {
-        if (node[4 * t] == DEAD) {
-            tm.pushAndMarkDeletedTets(static_cast<uint64_t>(t) << 2);
-            ++st.dead;
-        } else if (node[4 * t + 3] != NONE) {
+    for (int64_t b = 0; b < nblk; ++b) {
+        for (int64_t t = b * blk; t < std::min<int64_t>(nt, (b + 1) * blk); ++t) {
             for (int c = 0; c < 4; ++c) {
-                tm.inc_tet[node[4 * t + c]] = t;
+                tm.tet_neigh[4 * t + c] = neigh[4 * t + c];
+            }
+
+            if (node[4 * t] == DEAD) {
+                dead[b].push_back(static_cast<uint64_t>(t) << 2);
+            } else if (node[4 * t + 3] != NONE) {
+                for (int c = 0; c < 4; ++c) {
+                    uint64_t& it = tm.inc_tet[node[4 * t + c]];
+                    #pragma omp atomic write
+                    it = static_cast<uint64_t>(t);
+                }
             }
         }
+    }
+
+    // where the device located the points left over: resolved here, as the
+    // insertions below reuse the dead slots that forward to it
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t v = 0; v < static_cast<int64_t>(n); ++v) {
+        if (state[v] != 1) {
+            while (loc[v] < nt && node[4 * static_cast<size_t>(loc[v])] == DEAD) {
+                loc[v] = neigh[4 * static_cast<size_t>(loc[v])] >> 2;
+            }
+        }
+    }
+
+    for (const std::vector<uint64_t>& d : dead) {
+        for (const uint64_t t : d) {
+            tm.pushAndMarkDeletedTets(t);
+        }
+
+        st.dead += d.size();
     }
 
     st.ms_load = since(t0);
@@ -457,12 +503,7 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
             continue;
         }
 
-        uint64_t t = loc[v];
-
-        while (t < nt && node[4 * t] == DEAD) {
-            t = neigh[4 * t] >> 2;
-        }
-
+        const uint64_t t = loc[v];
         uint64_t ct = t < nt ? (t << 2) : 0;
 
         while (tm.isToDelete(ct)) {   // any live tet will do as the walk's start

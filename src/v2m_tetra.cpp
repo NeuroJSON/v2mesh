@@ -4232,8 +4232,9 @@ void tessellate(const Grid& g, Nodes& nd, bool voxel_mode, int max_repair, TetOu
 void canonicalize_tets(::TetMesh& tm) {
     const int64_t nt = tm.numTets();
     const uint32_t nv = tm.numVertices();
-    std::vector<uint8_t> pos(static_cast<size_t>(nt) * 4);   // pos[4t+i]: the new place of old corner i
-    std::vector<std::array<uint32_t, 4>> key(nt);
+    // (uninitialised scratch: its pages are first touched by the parallel loops)
+    std::unique_ptr<uint8_t[]> pos(new uint8_t[static_cast<size_t>(nt) * 4]);   // pos[4t+i]: the new place of old corner i
+    std::unique_ptr<uint32_t[]> key(new uint32_t[static_cast<size_t>(nt) * 4]);   // 4 per tet: its corners, in the new order
     // 1. per tet: the even permutation and the sort key
     #pragma omp parallel for schedule(static)
 
@@ -4297,63 +4298,75 @@ void canonicalize_tets(::TetMesh& tm) {
 
         for (int i = 0; i < 4; ++i) {
             pos[4 * t + o[i]] = static_cast<uint8_t>(i);
-            key[t][i] = v[o[i]];
+            key[4 * t + i] = v[o[i]];
         }
     }
 
     // 2. order: counting sort by the first corner, then the (few) tets of a bucket
-    // by the full key
+    // by the full key (no two are equal, so the order they enter it is irrelevant)
     std::vector<int64_t> start(static_cast<size_t>(nv) + 2, 0);
+    #pragma omp parallel for schedule(static)
 
     for (int64_t t = 0; t < nt; ++t) {
-        ++start[key[t][0] + 1];
+        int64_t& c = start[static_cast<size_t>(key[4 * t]) + 1];
+        #pragma omp atomic
+        ++c;
     }
 
     for (size_t i = 1; i < start.size(); ++i) {
         start[i] += start[i - 1];
     }
 
-    std::vector<uint32_t> order(nt);
+    std::unique_ptr<uint32_t[]> order(new uint32_t[static_cast<size_t>(nt)]);
     {
         std::vector<int64_t> cur(start.begin(), start.end() - 1);
+        #pragma omp parallel for schedule(static)
 
         for (int64_t t = 0; t < nt; ++t) {
-            order[cur[key[t][0]]++] = static_cast<uint32_t>(t);
+            int64_t& c = cur[key[4 * t]];
+            int64_t at;
+            #pragma omp atomic capture
+            at = c++;
+            order[at] = static_cast<uint32_t>(t);
         }
     }
     #pragma omp parallel for schedule(monotonic: dynamic, 1024)
 
     for (int64_t b = 0; b < static_cast<int64_t>(nv); ++b) {
-        std::sort(order.begin() + start[b], order.begin() + start[b + 1],
+        std::sort(order.get() + start[b], order.get() + start[b + 1],
         [&](uint32_t x, uint32_t y) {
-            return key[x] < key[y];
+            const uint32_t* a = &key[4 * static_cast<size_t>(x)], *c = &key[4 * static_cast<size_t>(y)];
+            return std::lexicographical_compare(a, a + 4, c, c + 4);
         });
     }
 
-    std::vector<uint32_t> rank(nt);
+    std::unique_ptr<uint32_t[]> rank(new uint32_t[static_cast<size_t>(nt)]);
     #pragma omp parallel for schedule(static)
 
     for (int64_t i = 0; i < nt; ++i) {
         rank[order[i]] = static_cast<uint32_t>(i);
     }
 
-    // 3. rewrite
-    std::vector<uint32_t> node(static_cast<size_t>(nt) * 4);
-    std::vector<uint64_t> neigh(static_cast<size_t>(nt) * 4);
+    // 3. rewrite, in place (the arrays keep their room for the insertions to come)
+    std::unique_ptr<uint64_t[]> neigh(new uint64_t[static_cast<size_t>(nt) * 4]);
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t c = 0; c < 4 * nt; ++c) {
+        neigh[c] = tm.tet_neigh[c];
+    }
+
     #pragma omp parallel for schedule(static)
 
     for (int64_t t = 0; t < nt; ++t) {
         const uint64_t r = rank[t];
 
         for (int i = 0; i < 4; ++i) {
-            const uint64_t c = tm.tet_neigh[4 * t + i], u = c >> 2;
-            node[4 * r + pos[4 * t + i]] = tm.tet_node[4 * t + i];
-            neigh[4 * r + pos[4 * t + i]] = (static_cast<uint64_t>(rank[u]) << 2) | pos[c];
+            const uint64_t c = neigh[4 * t + i], u = c >> 2;
+            tm.tet_node[4 * r + i] = key[4 * t + i];
+            tm.tet_neigh[4 * r + pos[4 * t + i]] = (static_cast<uint64_t>(rank[u]) << 2) | pos[c];
         }
     }
 
-    tm.tet_node.swap(node);
-    tm.tet_neigh.swap(neigh);
     std::fill(tm.mark_tetrahedra.begin(), tm.mark_tetrahedra.end(), 0);
 
     for (int64_t t = nt - 1; t >= 0; --t) {   // (the lowest real tet of each vertex)
