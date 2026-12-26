@@ -18,6 +18,9 @@ time of 0.5.0: 16.8 s then, 8.3 s now, on a TITAN V and a Ryzen 7 9800X3D.
 - The GPU path works on AMD GPUs and on `pocl`. The kernels did not build there
   (`undefined hidden symbol`), and 0.5.0 ran on the CPU instead. The Radeon VII
   and RX 5700 XT tested give the same meshes as the NVIDIA cards, byte for byte.
+- On a GPU without double precision (Intel Arc), one line says that the Delaunay
+  runs on the CPU, not hundreds of compiler errors. An Arc A770 gives the same
+  meshes too.
 - Smoothing: a node whose neighbours used all 64 tracked colours could be moved
   at the same time as one of them.
 - Thin layers: exact distances and layer thickness when sizing the elements.

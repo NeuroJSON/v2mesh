@@ -69,7 +69,7 @@ same command runs on the CPU.
 - **Any number of tissues.** Two, six, seventeen — the 18-class siamize brain
   segmentation meshes with its deep grey nuclei as separate regions.
 - **Fast on a GPU, correct without one.** The relaxation and the Delaunay
-  tetrahedrization run as OpenCL kernels, on NVIDIA and AMD GPUs. The device
+  tetrahedrization run as OpenCL kernels, on NVIDIA, AMD and Intel GPUs. The device
   Delaunay is exact: it builds the same tetrahedra as the CPU code from the
   same nodes. The CPU path is always there.
 - **Good elements.** Graded sizes, a radius-edge bound (`-q`, as in TetGen),
@@ -78,7 +78,7 @@ same command runs on the CPU.
 - **Sizes where you want them.** A default size, per-tissue sizes, automatic
   refinement at curved and thin structures, or your own sizing field.
 - **Deterministic.** The same input gives the same mesh, run after run. Every
-  GPU tested, NVIDIA or AMD, gives it byte for byte; without a GPU the nodes
+  GPU tested, NVIDIA, AMD or Intel, gives it byte for byte; without a GPU the nodes
   relax to slightly different places (rounding), for a mesh of the same quality.
 - **Three front ends, one engine.** A command-line program, a MATLAB/Octave
   function and a Python package, all calling the same code.
@@ -179,12 +179,23 @@ make test            # ... and all of their tests
 | NVIDIA GPUs | tested: TITAN V, RTX 2080 SUPER, 3090, 4090, 5090 |
 | AMD GPUs (ROCm / AMD APP driver) | tested from 0.6.0: Radeon VII, RX 5700 XT. In 0.5.0 the kernels did not build on AMD, and it ran on the CPU |
 | CPU through `pocl` | works from 0.6.0; v2mesh's own CPU code is usually the better choice |
-| Intel and Apple GPUs | not tested. Those without double precision (`cl_khr_fp64`), such as Apple's, cannot run every step: what a device cannot do falls back to the CPU |
+| Intel Arc | tested from 0.6.0: A770. It has no double precision, so only the relaxation runs on it, and the rest on the CPU (see below) |
+| Apple GPUs | not tested; they have no double precision either |
 
 `--gpu` takes the first GPU with double precision. `--gpu N` counts every
 OpenCL device from 0, in the order `clinfo -l` lists them, CPU devices such as
 `pocl` included; `gpuid` in MATLAB and Python counts from 1. The log's
 `[relax] OpenCL ...` line (`-v`) names the device in use.
+
+On Intel Arc, the driver compiles the relaxation kernels for up to a minute the
+first time (once per kind of input; it keeps them after that). Its emulation of
+double precision lets the Delaunay run on the GPU too, for the same mesh in less
+time (Colin27 below: 13.3 s instead of 18.7 s), after another long first
+compilation. Keep the smoothing on the CPU then, as it is slow when emulated:
+
+```sh
+export OverrideDefaultFP64Settings=1 IGC_EnableDPEmulation=1 V2M_GPU_MESH=0
+```
 
 ---
 
@@ -635,6 +646,8 @@ once, where the driver caches them):
 | NVIDIA TITAN V | Ryzen 7 9800X3D | 8.3 s |
 | NVIDIA RTX 5090 | Threadripper 3990X | 9.0 s |
 | NVIDIA RTX 3090 | Threadripper 3990X | 10.6 s |
+| Intel Arc A770, doubles emulated ([how](#supported-devices)) | Threadripper 3990X | 13.3 s |
+| Intel Arc A770 | Threadripper 3990X | 18.7 s |
 | AMD Radeon VII | Threadripper 3990X | 26.3 s |
 | AMD RX 5700 XT | Threadripper 3990X | 26.4 s |
 | none (CPU only) | Threadripper 3990X | 21 – 28 s |

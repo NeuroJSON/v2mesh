@@ -183,6 +183,24 @@ void ClCtx::init(int device_index) {
 }
 
 cl_program ClCtx::build(const std::string& source, const std::string& options) {
+    // a program in double precision, on a device without it (Intel Arc, Apple): one
+    // line for the caller's message, not the compiler's hundreds
+    if (source.find("cl_khr_fp64 : enable") != std::string::npos) {
+        cl_device_fp_config fp64 = 0;
+        size_t n = 0;
+        clGetDeviceInfo(m_device, CL_DEVICE_DOUBLE_FP_CONFIG, sizeof(fp64), &fp64, nullptr);
+        clGetDeviceInfo(m_device, CL_DEVICE_EXTENSIONS, 0, nullptr, &n);
+        std::string ext(n, '\0');
+
+        if (n) {
+            clGetDeviceInfo(m_device, CL_DEVICE_EXTENSIONS, n, &ext[0], nullptr);
+        }
+
+        if (fp64 == 0 && ext.find("cl_khr_fp64") == std::string::npos) {
+            throw std::runtime_error(m_deviceName + " has no double precision");
+        }
+    }
+
     // OpenCL C follows C99: a plain "inline" function has no definition to link to when
     // the compiler does not inline it (AMD: "undefined hidden symbol"); static has one
     const std::string text = "#define inline static inline\n" + source;

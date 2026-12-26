@@ -10,6 +10,6 @@ and tissue-probability volumes, and triangle meshes of 2-D images.
     node, elem, face = out["node"], out["elem"], out["face"]
 
 `elem` holds 1-based node indices plus the label. With `gpu=True`
-it runs on the first OpenCL GPU (tested on NVIDIA and AMD), and on the CPU when there
+it runs on the first OpenCL GPU (tested on NVIDIA, AMD and Intel), and on the CPU when there
 is none. See https://github.com/NeuroJSON/v2mesh for the options, and
 its [CHANGELOG](https://github.com/NeuroJSON/v2mesh/blob/main/CHANGELOG.md) for what is new.
