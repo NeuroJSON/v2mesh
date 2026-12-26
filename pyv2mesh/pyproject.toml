@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "v2mesh"
-version = "0.5.0"
+version = "0.6.0"
 description = "GPU particle (truss) multi-label and gray-scale tetrahedral mesher"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -19,4 +19,4 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/fangq/trussnet"
+Homepage = "https://github.com/NeuroJSON/v2mesh"

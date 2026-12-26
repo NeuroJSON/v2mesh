@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Qianqian Fang <q.fang at neu.edu>
 
 cmake_minimum_required(VERSION 3.12)
-project(v2mesh VERSION 0.5.0 LANGUAGES CXX)
+project(v2mesh VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

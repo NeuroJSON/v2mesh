@@ -16,7 +16,7 @@ from ._v2mesh import optimize as _optimize
 from ._v2mesh import cdt as _cdt
 from ._v2mesh import remesh as _remesh
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __all__ = [
     "tetmesh",
     "tetmesh_file",

@@ -164,7 +164,7 @@ function [node, elem, face, info] = v2mesh(vol, varargin)
     %     [no2, el2] = v2mesh('cdt', no, fc);
     %     info = v2mesh('check', no2, el2, []);
     %
-    % -- this function is part of v2mesh (https://github.com/fangq/trussnet)
+    % -- this function is part of v2mesh (https://github.com/NeuroJSON/v2mesh)
     % License: GPL-3.0-or-later, Copyright (C) 2026 Qianqian Fang <q.fang at neu.edu>
     %
 

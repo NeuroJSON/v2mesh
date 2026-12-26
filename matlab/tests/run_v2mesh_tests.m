@@ -8,7 +8,7 @@ function nfail = run_v2mesh_tests()
     %   matlab -batch "addpath('matlab/tests'); exit(run_v2mesh_tests() > 0)"
     %   octave --eval "addpath('matlab/tests'); exit(run_v2mesh_tests() > 0)"
     %
-    % -- this function is part of v2mesh (https://github.com/fangq/trussnet)
+    % -- this function is part of v2mesh (https://github.com/NeuroJSON/v2mesh)
     % License: GPL-3.0-or-later, Copyright (C) 2026 Qianqian Fang <q.fang at neu.edu>
     %
 

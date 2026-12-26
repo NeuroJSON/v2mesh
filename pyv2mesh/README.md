@@ -9,5 +9,7 @@ and tissue-probability volumes, and triangle meshes of 2-D images.
     out = v2mesh.trimesh(img, size=3)                    # a 2-D image -> triangles
     node, elem, face = out["node"], out["elem"], out["face"]
 
-`elem` holds 1-based node indices plus the label. The OpenCL GPU path falls back to the
-CPU when no OpenCL device is available. See https://github.com/fangq/trussnet.
+`elem` holds 1-based node indices plus the label. With `gpu=True`
+it runs on the first OpenCL GPU (tested on NVIDIA and AMD), and on the CPU when there
+is none. See https://github.com/NeuroJSON/v2mesh for the options, and
+its [CHANGELOG](https://github.com/NeuroJSON/v2mesh/blob/main/CHANGELOG.md) for what is new.

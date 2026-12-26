@@ -18,8 +18,8 @@ uses
   Classes, SysUtils, Forms, Controls, Graphics, StdCtrls, ExtCtrls, Process, LCLIntf, i2micons;
 
 const
-  I2MVersion = '0.5.0';
-  I2MHomePage = 'https://github.com/fangq/trussnet';
+  I2MVersion = '0.6.0';
+  I2MHomePage = 'https://github.com/NeuroJSON/v2mesh';
 
 type
   TI2MAboutForm = class(TForm)

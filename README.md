@@ -6,7 +6,7 @@
 
 - **Copyright**: (C) Qianqian Fang (2026) \<q.fang at neu.edu>
 - **License**: GNU General Public License, version 3 or later
-- **Version**: 0.5.0
+- **Version**: 0.6.0 ([what is new](CHANGELOG.md))
 - **GitHub**: <https://github.com/NeuroJSON/v2mesh>
 
 **Give it a segmented image, get back a tetrahedral mesh.** `v2mesh` turns a
@@ -18,8 +18,8 @@ surfaces between tissues are shared exactly, and the outside is never meshed. A
 It is fast because the heavy part runs on the GPU: the nodes are placed by a
 spring (truss) relaxation — the moving-particle idea of DistMesh — as OpenCL
 kernels, and the exact Delaunay tetrahedrization is built on the GPU too. A
-brain head model with a million elements takes seconds, not minutes. No GPU? It
-runs, unchanged, on the CPU.
+brain head model with a million elements takes seconds, not minutes. No GPU? The
+same command runs on the CPU.
 
 > **Who it's for:** anyone who builds finite-element or Monte Carlo models from
 > medical or microscopy images — brain and head models for optical, EEG/MEG or
@@ -69,15 +69,17 @@ runs, unchanged, on the CPU.
 - **Any number of tissues.** Two, six, seventeen — the 18-class siamize brain
   segmentation meshes with its deep grey nuclei as separate regions.
 - **Fast on a GPU, correct without one.** The relaxation and the Delaunay
-  tetrahedrization run as OpenCL kernels; the result is exactly the same
-  Delaunay mesh the CPU code builds, and the CPU path is always there.
+  tetrahedrization run as OpenCL kernels, on NVIDIA and AMD GPUs. The device
+  Delaunay is exact: it builds the same tetrahedra as the CPU code from the
+  same nodes. The CPU path is always there.
 - **Good elements.** Graded sizes, a radius-edge bound (`-q`, as in TetGen),
   sliver removal and smoothing: a median Joe-Liu quality near 0.88, and fewer
   than one element in ten thousand below 10° on brain models.
 - **Sizes where you want them.** A default size, per-tissue sizes, automatic
   refinement at curved and thin structures, or your own sizing field.
-- **Deterministic.** The same input gives the same mesh, byte for byte, on the
-  GPU or the CPU.
+- **Deterministic.** The same input gives the same mesh, run after run. Every
+  GPU tested, NVIDIA or AMD, gives it byte for byte; without a GPU the nodes
+  relax to slightly different places (rounding), for a mesh of the same quality.
 - **Three front ends, one engine.** A command-line program, a MATLAB/Octave
   function and a Python package, all calling the same code.
 
@@ -117,9 +119,10 @@ pip install v2mesh
 
 Wheels are built for Linux (x86_64), macOS (Apple Silicon and Intel) and
 Windows (x64), Python 3.9–3.13. They use a GPU through the OpenCL driver you
-already have (NVIDIA, AMD, Intel or Apple), loaded when first needed, and fall
-back to the CPU if there is none: nothing OpenCL has to be installed. Until the first release is on PyPI, install from a checkout:
-`pip install ./pyv2mesh`.
+already have (see [Supported devices](#supported-devices)), loaded when first
+needed, and fall back to the CPU if there is none: nothing OpenCL has to be
+installed. For the development version, run `pip install ./pyv2mesh` in a
+checkout.
 
 ### MATLAB and GNU Octave
 
@@ -136,7 +139,8 @@ tab, artifacts `v2mesh-matlab-mex-linux` and `v2mesh-octave-mex-linux`).
 ### The command-line program
 
 Every CI run produces standalone binaries for Linux, macOS and Windows
-(artifacts `v2mesh-linux-x86_64`, `v2mesh-macos-14`, `v2mesh-windows-x64`).
+(artifacts `v2mesh-linux-x86_64`, `v2mesh-macos-15` for Apple Silicon,
+`v2mesh-macos-15-intel`, `v2mesh-windows-x64`).
 They need no installation; an OpenCL driver is optional.
 
 ### Build from source
@@ -152,7 +156,7 @@ builds the CPU-only program.
 
 ```sh
 git clone https://github.com/NeuroJSON/v2mesh.git
-cd trussnet
+cd v2mesh
 make                 # the command-line program: build/v2mesh
 make check           # ... and run its tests
 make bindings        # also the Python module and the MATLAB / Octave MEX
@@ -167,6 +171,20 @@ make test            # ... and all of their tests
 | `V2M_BUILD_OCTAVE_MEX` | OFF | the Octave MEX (needs `mkoctfile`) |
 | `V2M_STATIC_LINK` | OFF | a self-contained binary (static C++ runtime; fully static with MinGW) |
 | `V2M_BUILD_TESTS` | OFF | register the command-line tests with `ctest` |
+
+### Supported devices
+
+| Device | Status |
+|---|---|
+| NVIDIA GPUs | tested: TITAN V, RTX 2080 SUPER, 3090, 4090, 5090 |
+| AMD GPUs (ROCm / AMD APP driver) | tested from 0.6.0: Radeon VII, RX 5700 XT. In 0.5.0 the kernels did not build on AMD, and it ran on the CPU |
+| CPU through `pocl` | works from 0.6.0; v2mesh's own CPU code is usually the better choice |
+| Intel and Apple GPUs | not tested. Those without double precision (`cl_khr_fp64`), such as Apple's, cannot run every step: what a device cannot do falls back to the CPU |
+
+`--gpu` takes the first GPU with double precision. `--gpu N` counts every
+OpenCL device from 0, in the order `clinfo -l` lists them, CPU devices such as
+`pocl` included; `gpuid` in MATLAB and Python counts from 1. The log's
+`[relax] OpenCL ...` line (`-v`) names the device in use.
 
 ---
 
@@ -311,6 +329,7 @@ surface instead of an image:
 | `cdt` | closed, non-intersecting surfaces, a TetGen PLC, a STEP model, or shape constructs (their exact surface, below; see [Surface regions](#surface-regions)) | labelled tets with the surfaces kept exactly (constrained Delaunay, interior points on a lattice, `--cdt-fill`), then `-q` refinement and the optimiser as `optimize` |
 | `remesh` | closed surfaces, which may self-intersect, overlap or be oriented either way | labelled tets of the regions they enclose: rasterized to soft fields (`--raster-voxel`), then the whole mesher |
 | `repair` | as `remesh` | the region surfaces, clean: closed, no self-intersections |
+| `convert` | any file the modes above read (a mesh, a surface, a PLC, a CAD model) | the same, as read, in `.jmsh` / `.bmsh` |
 | `check` | a tet mesh or a surface | a report (quality, inverted tets, open and junction edges, self-intersections); exit code 3 on problems |
 
 Meshes are read from `.jmsh`/`.bmsh` (`MeshNode`, `MeshElem`, `MeshTri` or
@@ -394,6 +413,25 @@ v2mesh --mode repair -i broken.stl --size 2 -o fixed.jmsh    # a clean surface f
 v2mesh --mode optimize -i mesh.jmsh -o better.jmsh           # the optimiser alone
 v2mesh --mode check -i fixed.jmsh                            # is it closed? does it cross itself?
 ```
+
+### Inflated surfaces
+
+`--inflate SETS` also writes an inflated copy of the surfaces, as FreeSurfer's
+`mris_inflate` does: the folds are smoothed out while each closed surface keeps
+its area. A set is a list of labels joined by `+`, optionally named; `@L` / `@R`
+keep its left / right half, and `-E` cuts off label E. `white` and `pial` are
+presets for the SIAM labels.
+
+```bash
+v2mesh -i head.nii.gz --size 2 --gpu --inflate wm=5 -o head.jmsh    # one label
+v2mesh -i siam_labels.nii.gz --size 2 --gpu --inflate white,pial -o brain.jmsh
+```
+
+The result goes to `<output>_inflated.<ext>` (or `--inflate-out F`), as JGIFTI
+surfaces: `GIFTIData.<name>` before and `<name>_inflated` after, with
+`SulcalDepth` and `Curvature` at each vertex. `--inflate-move-mesh`
+(experimental) moves the tets along with the surfaces. `v2mesh --help` lists the
+other `--inflate-*` settings.
 
 ### Surface regions
 
@@ -570,13 +608,14 @@ v2mesh (-i volume | --shape NAME [--dim N]) [options]
 | `--thick B`, `--thin-floor V` | thin-layer sizing |
 | `--sigma S`, `--sigma-thin S`, `--preserve M` | interface smoothing |
 | `--thresholds T1,T2,...`, `--gray-sigma S` | gray-scale input |
-| `--tpm-exterior C,...`, `--tpm-map L0,L1,...`, `--tpm-spm6`, `--tpm-sigma S`, `--tpm-thresh T\|L:T,...`, `--tpm-holes`, `--tpm-fields` | probability-map input |
+| `--tpm-exterior C,...`, `--tpm-map L0,L1,...`, `--tpm-spm6`, `--tpm-sigma S`, `--tpm-thresh T\|L:T,...`, `--tpm-pair A:B:T,...`, `--tpm-gap A:B:C:D,...`, `--tpm-holes`, `--tpm-fields` | probability-map input; `--tpm-pair` is a threshold for label A against B only, `--tpm-gap` keeps a layer of label B at least D mm thick between A and C (e.g. CSF between gray matter and dura) |
 | `-q Q` | radius-edge bound (default 2; 0 = off) |
+| `--inflate SETS`, `--inflate-out F`, `--inflate-*` | also write inflated surfaces (see [Inflated surfaces](#inflated-surfaces)) |
 | `--maxvol V` | `cdt` / `optimize`: largest tet volume (mm³; TetGen `-a`; 0 = off) |
 | `--opt 0\|1`, `--smooth N`, `--repair N` | sliver repair; smoothing passes; conformity repair rounds |
 | `--iters N`, `--fscale F`, `--fsurf F`, `--dt T`, `--snap S`, `--nseed N`, `--jseed C`, `--no-corners`, `--trap smooth\|voxel` | relaxation |
 | `--relax fire\|jacobi`, `--fire-dtmax X`, `--dptol T` | relaxation step: FIRE (default; inertial, adaptive time step: about 1.5-2x fewer iterations than Jacobi for a better mesh) or Jacobi (always with `--trap voxel`); stopping tolerance (0 = run all `--iters`) |
-| `--gpu [N]` | run on OpenCL device N (the first GPU by default) |
+| `--gpu [N]` | run on OpenCL device N, counted from 0 (the first GPU by default; see [Supported devices](#supported-devices)) |
 | `--shape NAME`, `--dim N` | a built-in phantom (`--help` lists them; `disk2d` and `gray2d` are 2-D) |
 | `-v`, `--version`, `--help` | progress; version; help |
 
@@ -586,19 +625,34 @@ A single-slice volume is meshed in 2-D.
 
 ## Performance
 
-On an NVIDIA TITAN V, with the relaxation and the Delaunay on the GPU and the
-rest on the CPU:
+The Colin27 adult head at `--size 4` (6 tissues, 5.3 M elements), from reading
+the image to the mesh written, with version 0.6.0 (kernels already compiled
+once, where the driver caches them):
+
+| Device | CPU | Time |
+|---|---|---|
+| NVIDIA RTX 4090 | Ryzen 9 5900X | 8.2 s |
+| NVIDIA TITAN V | Ryzen 7 9800X3D | 8.3 s |
+| NVIDIA RTX 5090 | Threadripper 3990X | 9.0 s |
+| NVIDIA RTX 3090 | Threadripper 3990X | 10.6 s |
+| AMD Radeon VII | Threadripper 3990X | 26.3 s |
+| AMD RX 5700 XT | Threadripper 3990X | 26.4 s |
+| none (CPU only) | Threadripper 3990X | 21 – 28 s |
+
+A faster GPU helps less than these cards' speeds suggest: on the newer ones most
+of the time is spent on the CPU, so a CPU with fast cores matters as much. The
+two AMD cards here do not beat a 64-core CPU yet (the same machine takes 28 s
+without them): their relaxation is much slower than on the NVIDIA cards, and
+AMD's driver compiles the kernels again in every run (about 6 s).
+
+Other models, timed with an earlier version on the TITAN V; 0.6.0 is faster:
 
 | Model | Tissues | Elements | Time |
 |---|---|---|---|
 | ANTS 40–44-year atlas (brain2mesh's sample data) | 5 | 0.95 M | 6.6 s (brain2mesh: 28 s) |
-| Colin27 adult head, 4 mm elements | 6 | 5.4 M | 31 s |
 | siamize probability map, SPM's 6 classes | 5 | 6.8 M | 40 s |
 | siamize probability map, 18 classes | 17 | 7.3 M | 51 s |
 | A 2-D brain slice (183 × 219 pixels) | 5 | 30 k triangles | 0.4 s |
-
-The GPU Delaunay is about 3.4× faster than the exact CPU code on Colin27, and
-builds the identical mesh.
 
 ---
 
@@ -626,7 +680,9 @@ builds the identical mesh.
 ## Troubleshooting
 
 **`OpenCL unavailable ... running on the CPU`.** No OpenCL library (`no OpenCL
-loader found`), no usable OpenCL device, or it was busy or out of memory. The mesh is the same, only slower.
+loader found`), no usable OpenCL device, or it was busy or out of memory. The run is slower, and its mesh as
+good, though not byte for byte the GPU's. If the message says `OpenCL build failed` on an AMD GPU
+or `pocl`, update to 0.6.0 or newer.
 Install your GPU vendor's driver (or `pocl` for a CPU OpenCL device). On a
 shared GPU, other programs holding its memory can cause this too.
 
@@ -700,7 +756,7 @@ Delaunay on the CPU, `V2M_GDEL_FLOAT=0` runs its GPU sign tests in double only
 `V2M_GDEL_PROFILE=1` the GPU Delaunay's kernels, `V2M_MCL_PROFILE=1` the GPU mesh passes, `V2M_CL_PROFILE=1` the
 relaxation's, `V2M_LOCAL_MOVES=0` rebuilds the Delaunay after every repair round
 that moved a node (instead of moving it in place; `V2M_LOCAL_MOVES_CHECK=1`
-compares the in-place Delaunay with a fresh one), `V2M_RELAX_TRACE=1` shows where the relaxation is still moving nodes,
+compares the in-place Delaunay with a fresh one), `V2M_FULL_ROUNDS=1` redoes every tet in each repair round (default: only the changed ones; same mesh), `V2M_RELAX_TRACE=1` shows where the relaxation is still moving nodes,
 `V2M_GPU_MESH=0` keeps the optimiser's smoothing, its adjacency, and the first labelling and edge checks on the CPU
 (same mesh; they run on the `--gpu` device by default), `V2M_OMP_MAX_THREADS` caps the CPU threads (default: all logical threads up to 64; a lower cap helps on a busy machine; `OMP_NUM_THREADS` is respected), and `V2M_CL_DIR` loads
 the OpenCL kernels from a directory instead of the built-in copy.
