@@ -77,9 +77,9 @@ same command runs on the CPU.
   than one element in ten thousand below 10° on brain models.
 - **Sizes where you want them.** A default size, per-tissue sizes, automatic
   refinement at curved and thin structures, or your own sizing field.
-- **Deterministic.** The same input gives the same mesh, run after run. Every
-  GPU tested, NVIDIA, AMD or Intel, gives it byte for byte; without a GPU the nodes
-  relax to slightly different places (rounding), for a mesh of the same quality.
+- **Deterministic.** The same input gives the same mesh, run after run, for any
+  number of threads and on any of the GPUs tested (see
+  [Reproducible meshes](#reproducible-meshes)).
 - **Three front ends, one engine.** A command-line program, a MATLAB/Octave
   function and a Python package, all calling the same code.
 
@@ -180,7 +180,7 @@ make test            # ... and all of their tests
 | AMD GPUs (ROCm / AMD APP driver) | tested from 0.6.0: Radeon VII, RX 5700 XT. In 0.5.0 the kernels did not build on AMD, and it ran on the CPU |
 | CPU through `pocl` | works from 0.6.0; v2mesh's own CPU code is usually the better choice |
 | Intel Arc | tested from 0.6.0: A770. It has no double precision, so only the relaxation runs on it, and the rest on the CPU (see below) |
-| Apple GPUs | not tested; they have no double precision either |
+| Apple GPUs | not used: the relaxation hung on an M2 Pro, so v2mesh runs on the CPU there. `V2M_APPLE_GPU=1` tries the GPU anyway, and may hang |
 
 `--gpu` takes the first GPU with double precision. `--gpu N` counts every
 OpenCL device from 0, in the order `clinfo -l` lists them, CPU devices such as
@@ -322,6 +322,30 @@ The options are the same in all three front ends: `--size` on the command line,
   array; not `-i` / `-o` and their files), any other path as its file name
   only (a shared mesh does not carry your folders); `--full-paths` keeps them
   in full.
+
+### Reproducible meshes
+
+The same version of v2mesh, input and options give the same mesh every time, as
+long as the nodes are relaxed on the same kind of device (a GPU, or the CPU) and
+the operating system is the same. These do not matter:
+
+- the number of threads (1 to 128 tried);
+- which GPU: NVIDIA, AMD and Intel cards gave the same mesh, byte for byte;
+- which x86 CPU.
+
+These can change it slightly, for a mesh of similar quality:
+
+- **A GPU or the CPU.** Their math functions round differently. With `--gpu`, a
+  GPU that is missing, busy or out of memory means a run on the CPU, and so the
+  CPU's mesh: look for `running on the CPU` in the log, or check
+  `info.usedgpu` in MATLAB, `info["used_gpu"]` in Python.
+- **The operating system.** Linux, Windows and macOS gave the same meshes for
+  simple phantoms, but not for a whole head, with or without a GPU: part of the
+  work before the relaxation is always on the CPU, with the system's math library.
+- **Another version of v2mesh.**
+
+The file's header lists the command's flags, so two files can differ there (with
+`-v`, say) and hold the same mesh.
 
 ---
 

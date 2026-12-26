@@ -21,6 +21,8 @@ time of 0.5.0: 16.8 s then, 8.3 s now, on a TITAN V and a Ryzen 7 9800X3D.
 - On a GPU without double precision (Intel Arc), one line says that the Delaunay
   runs on the CPU, not hundreds of compiler errors. An Arc A770 gives the same
   meshes too.
+- Apple GPUs are not used any more unless `V2M_APPLE_GPU=1` is set: the
+  relaxation could hang there for good. v2mesh runs on the CPU instead.
 - Smoothing: a node whose neighbours used all 64 tracked colours could be moved
   at the same time as one of them.
 - Thin layers: exact distances and layer thickness when sizing the elements.
@@ -32,6 +34,7 @@ time of 0.5.0: 16.8 s then, 8.3 s now, on a TITAN V and a Ryzen 7 9800X3D.
 
 - The README lists the devices tested, and describes `--inflate`, `--mode
   convert`, `--tpm-pair` and `--tpm-gap`.
+- What makes a mesh reproducible, and what does not.
 - Corrected: a run without a GPU does not give the GPU's mesh byte for byte. Its
   relaxation rounds differently, for a mesh of the same quality.
 
