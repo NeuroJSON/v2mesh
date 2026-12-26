@@ -29,6 +29,97 @@
 #define V2M_BL   16         // max labels per brick (a 17-label TPM needs 16 near deep nuclei)
 #define V2M_NOSLOT (-1)
 
+// exp, log, pow and the log2 bins from + - * / alone (Cephes' single-precision
+// polynomials, S. L. Moshier), whose results IEEE 754 fixes: the built-in ones differ
+// between devices and between systems, and one bit makes another mesh. The program
+// must not contract a product and a sum (FP_CONTRACT OFF, -ffp-contract=off). The
+// host's in double: v2m_math.h.
+inline float v2m_exp(float x) {
+    if (!(x > -87.0f)) {
+        return 0.0f;
+    }
+
+    if (x > 88.0f) {
+        x = 88.0f;
+    }
+
+    const float n = floor(x * 1.44269504f + 0.5f);
+    const float r = (x - n * 0.693359375f) - n * -2.12194440e-4f;
+    float y = 1.9875691500e-4f;
+    y = y * r + 1.3981999507e-3f;
+    y = y * r + 8.3334519073e-3f;
+    y = y * r + 4.1665795894e-2f;
+    y = y * r + 1.6666665459e-1f;
+    y = y * r + 5.0000001201e-1f;
+    y = y * r * r + r + 1.0f;
+    int k = (int)n;
+
+    for (; k > 0; --k) {
+        y = y * 2.0f;
+    }
+
+    for (; k < 0; ++k) {
+        y = y * 0.5f;
+    }
+
+    return y;
+}
+
+inline float v2m_log(float x) {
+    int e = 0;
+
+    if (!(x > 0.0f)) {
+        return -1e30f;
+    }
+
+    if (x > 1e37f) {
+        x = 1e37f;
+    }
+
+    while (x > 1.41421356f) {
+        x = x * 0.5f;
+        ++e;
+    }
+
+    while (x < 0.707106781f && e > -200) {
+        x = x * 2.0f;
+        --e;
+    }
+
+    const float r = x - 1.0f, z = r * r, fe = (float)e;
+    float y = 7.0376836292e-2f;
+    y = y * r - 1.1514610310e-1f;
+    y = y * r + 1.1676998740e-1f;
+    y = y * r - 1.2420140846e-1f;
+    y = y * r + 1.4249322787e-1f;
+    y = y * r - 1.6668057665e-1f;
+    y = y * r + 2.0000714765e-1f;
+    y = y * r - 2.4999993993e-1f;
+    y = y * r + 3.3333331174e-1f;
+    y = y * r * z;
+    y = y + fe * -2.12194440e-4f;
+    y = y - 0.5f * z;
+    return (r + y) + fe * 0.693359375f;
+}
+
+inline float v2m_pow(float a, float b) {
+    return v2m_exp(b * v2m_log(a));
+}
+
+// floor(log2(m)) + 20, clamped to 0 .. 31
+inline int v2m_log2_bin(float m) {
+    int b = 0;
+    float t = 1.9073486328125e-6f;   // 2^-19
+
+    while (b < 31 && m >= t) {
+        t = t * 2.0f;
+        ++b;
+    }
+
+    return b;
+}
+
+
 // ---- brick bookkeeping -----------------------------------------------------------
 // Labels present in brick b (bx,by,bz) dilated by R voxels; writes up to V2M_BL
 // labels to lab[] (ascending), returns the count (V2M_BL+1 if it overflowed).
@@ -86,7 +177,7 @@ inline int v2m_label_at(V2M_G const ushort* L, int nx, int ny, int nz, int i, in
 
 // Gaussian weight of integer offset d (unnormalised; the caller normalises)
 inline float v2m_gauss(int d, float sigma) {
-    return exp(-0.5f * (float)(d * d) / (sigma * sigma));
+    return v2m_exp(-0.5f * (float)(d * d) / (sigma * sigma));
 }
 
 // Smoothed indicator of label l at voxel (i,j,k) by a direct separable-weight
@@ -209,7 +300,7 @@ inline float v2m_phi_at(V2mDims d, V2M_G const ushort* L, V2M_G const int* bl_cn
 // ---- thin-layer thickness (per voxel) ----------------------------------------------
 // erfinv, single precision (M. Giles, "Approximating the erfinv function", 2010)
 inline float v2m_erfinv(float x) {
-    float w = -log((1.0f - x) * (1.0f + x)), p;
+    float w = -v2m_log((1.0f - x) * (1.0f + x)), p;
 
     if (w < 5.0f) {
         w -= 2.5f;
@@ -507,13 +598,13 @@ inline uchar v2m_grade(float h, float hmin, float hmax) {
         return 0;
     }
 
-    float t = log(h / hmin) / log(hmax / hmin);
+    float t = v2m_log(h / hmin) / v2m_log(hmax / hmin);
     t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
     return (uchar)(t * 255.0f + 0.5f);
 }
 
 inline float v2m_grade_size(int k, float hmin, float hmax) {
-    return hmin * pow(hmax / hmin, (float)k / 255.0f);
+    return hmin * v2m_pow(hmax / hmin, (float)k / 255.0f);
 }
 
 #ifdef __OPENCL_VERSION__

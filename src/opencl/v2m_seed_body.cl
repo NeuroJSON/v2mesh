@@ -492,7 +492,7 @@ inline int v2m_seed_level(int grade, int nseed) {
 }
 
 inline float v2m_seed_spacing(int level, int nseed, float hmin, float hmax) {
-    return nseed <= 1 ? hmin : hmin * pow(hmax / hmin, (float)level / (float)(nseed - 1));
+    return nseed <= 1 ? hmin : hmin * v2m_pow(hmax / hmin, (float)level / (float)(nseed - 1));
 }
 
 // Lattice points of the voxel's seed level inside voxel v's box [i-1/2, i+1/2)

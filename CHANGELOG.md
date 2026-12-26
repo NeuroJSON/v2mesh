@@ -13,8 +13,14 @@ time of 0.5.0: 16.8 s then, 8.3 s now, on a TITAN V and a Ryzen 7 9800X3D.
 - The GPU Delaunay's result is loaded and finished in parallel.
 - The relaxation kernels compile in about 2 s instead of 15 s the first time.
 
+**The same mesh everywhere.** A GPU of any brand, the CPU, any number of threads,
+Linux, macOS and Windows: the same input and options now give the same mesh, byte
+for byte. Until now the GPU's mesh differed a little from the CPU's, and Linux's
+from macOS's. The meshes also differ a little from 0.5.0's, with similar quality.
+
 **Fixed**
 
+- `--inflate` gave a slightly different surface at every run.
 - The GPU path works on AMD GPUs and on `pocl`. The kernels did not build there
   (`undefined hidden symbol`), and 0.5.0 ran on the CPU instead. The Radeon VII
   and RX 5700 XT tested give the same meshes as the NVIDIA cards, byte for byte.
@@ -35,9 +41,7 @@ time of 0.5.0: 16.8 s then, 8.3 s now, on a TITAN V and a Ryzen 7 9800X3D.
 
 - The README lists the devices tested, and describes `--inflate`, `--mode
   convert`, `--tpm-pair` and `--tpm-gap`.
-- What makes a mesh reproducible, and what does not.
-- Corrected: a run without a GPU does not give the GPU's mesh byte for byte. Its
-  relaxation rounds differently, for a mesh of the same quality.
+- What makes a mesh reproducible.
 
 ## 0.5.0 (2026-12-18)
 

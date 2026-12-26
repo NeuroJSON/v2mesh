@@ -614,5 +614,67 @@ for sh in disk2d gray2d; do
     fi
 done
 
+# ---- fingerprints: the same mesh on every system, on the CPU and on a GPU (--gpu).
+# After a change that is meant to change the meshes: V2M_UPDATE_FINGERPRINTS=1 rewrites
+# the stored checksums (from the CPU's meshes)
+fpf=$data/fingerprints.txt
+cat > "$wd/fp.json" << 'EOF'
+{"Shapes":[{"Grid":{"Tag":1,"Size":[60,60,60]}},{"Sphere":{"O":[30,30,30],"R":20,"Tag":2}},
+{"Cylinder":{"C0":[0,30,30],"C1":[60,30,30],"R":6,"Tag":3}},{"Box":{"O":[20,20,42],"Size":[20,20,10],"Tag":4}}]}
+EOF
+
+fp_sum() {   # the file without its header (it lists the flags); BSD sed adds a line end
+    sed -e 's/^{"_DataInfo_":{[^}]*},//' "$1" | tr -d '\r\n' | cksum | tr -s ' \t' ' ' | cut -d' ' -f1,2
+}
+
+fp_new=
+while IFS='|' read -r name suffix args; do
+    for dev in "" "--gpu"; do
+        # shellcheck disable=SC2086
+        set -- $args
+        for a in "$@"; do   # (@: the test data; %: the work dir -- either may hold spaces)
+            shift
+            case $a in
+                @*) a=$data/${a#@} ;;
+                %*) a=$wd/${a#%} ;;
+            esac
+            set -- "$@" "$a"
+        done
+        run "fingerprint $name $dev" "$@" $dev --jdata zip=none -o "$wd/fp_$name.jmsh" || continue
+        got=$(fp_sum "$wd/fp_$name$suffix.jmsh")
+        want=$(tr -d '\r' < "$fpf" 2> /dev/null | sed -n "s/^$name //p")
+
+        if [ -n "${V2M_UPDATE_FINGERPRINTS:-}" ]; then
+            [ -n "$dev" ] || { fp_new="$fp_new$name $got
+"; want=$got; }
+            [ -z "$dev" ] || want=$(printf '%s' "$fp_new" | sed -n "s/^$name //p")
+        fi
+
+        if [ "$got" = "$want" ]; then ok "fingerprint $name $dev"; else bad "fingerprint $name $dev" "checksum $got, not ${want:-stored}"; fi
+    done
+done << 'EOF'
+shells||--shape shells --dim 40
+gyroid||--shape gyroid --dim 40
+torus||--shape torus --dim 40
+gray||--shape graysphere --dim 40 --gray-sigma 1
+disk2d||--shape disk2d
+gray2d||--shape gray2d
+jacobi||--shape shells --dim 40 --relax jacobi
+voxel||--shape shells --dim 40 --trap voxel
+thick||--shape sandwich --dim 40 --thick 2
+surface||--shape shells --dim 40 --mode surface
+smooth||--shape shells --dim 40 --surf-smooth 5
+inflate|_inflated|--shape shells --dim 40 --inflate 1+2
+shapes||-i %fp.json --size 4
+shapes-cdt||-i %fp.json --mode cdt --size 4
+step-cdt||-i @loft.step --mode cdt
+plc||-i @cavity.poly --mode cdt
+remesh||-i @torus.step --mode remesh
+EOF
+
+if [ -n "${V2M_UPDATE_FINGERPRINTS:-}" ]; then
+    printf '%s' "$fp_new" > "$fpf"
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

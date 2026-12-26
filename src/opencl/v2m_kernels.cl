@@ -253,7 +253,7 @@ __kernel void k_stats(V2mHash H, __global const float* hn, __global const float*
 
     if (i < n) {
         const float m = mv[i];
-        const int b = m > 0.0f ? clamp(20 + (int)floor(log2(m)), 0, 31) : 0;
+        const int b = v2m_log2_bin(m);
         atomic_inc(&lh[b]);
         atomic_max(&lmax, as_int(m));
         const float ex = P[3 * i] - P0[3 * i], ey = P[3 * i + 1] - P0[3 * i + 1], ez = P[3 * i + 2] - P0[3 * i + 2];

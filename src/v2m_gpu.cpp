@@ -86,7 +86,8 @@ std::string cl_file(const char* name, const char* const* embedded) {
 std::string program_source(int gm, bool voxmode) {
     const std::string kind = std::string("#define V2M_SDF_ON(gm) ") + (gm < 0 ? "1" : "0") + "\n#define V2M_GRAY_ON(gm) " +
                              (gm > 0 ? "1" : "0") + "\n" + (voxmode ? "" : "#define V2M_NO_VOXMODE\n");
-    return kind + "#define V2M_NOINLINE __attribute__((noinline))\n#define V2M_G __global\n#define V2M_L __local\n#define V2M_NBR_WG 64\n#define V2M_STATS_WG 128\n" + cl_file("v2m_grid_body.cl", v2m_grid_body_cl) + cl_file("v2m_sdf_body.cl", v2m_sdf_body_cl) +
+    // (FP_CONTRACT OFF, as the host: the same bits on every device and on the CPU)
+    return "#pragma OPENCL FP_CONTRACT OFF\n" + kind + "#define V2M_NOINLINE __attribute__((noinline))\n#define V2M_G __global\n#define V2M_L __local\n#define V2M_NBR_WG 64\n#define V2M_STATS_WG 128\n" + cl_file("v2m_grid_body.cl", v2m_grid_body_cl) + cl_file("v2m_sdf_body.cl", v2m_sdf_body_cl) +
            cl_file("v2m_seed_body.cl", v2m_seed_body_cl) + cl_file("v2m_particle_body.cl", v2m_particle_body_cl) +
            cl_file("v2m_kernels.cl", v2m_kernels_cl);
 }

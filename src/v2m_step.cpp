@@ -4,6 +4,7 @@
 //
 // v2m_step.cpp -- see v2m_step.h.
 
+#include "v2m_math.h"
 #include "v2m_step.h"
 
 #include <algorithm>
@@ -445,8 +446,16 @@ struct Model {
 
     // the length and angle units (the first global unit context's)
     void units() {
+        std::vector<long> ids;   // (in the order of the ids: the hash map's is the C++ library's)
+
         for (const auto& kv : E) {
-            const auto* g = part(kv.second, "GLOBAL_UNIT_ASSIGNED_CONTEXT");
+            ids.push_back(kv.first);
+        }
+
+        std::sort(ids.begin(), ids.end());
+
+        for (const long id : ids) {
+            const auto* g = part(E.at(id), "GLOBAL_UNIT_ASSIGNED_CONTEXT");
 
             if (!g || g->empty()) {
                 continue;
@@ -947,7 +956,7 @@ struct Builder {
                 double step = amax;
 
                 if (rr > tol) {
-                    step = std::min(step, 2 * std::acos(1 - tol / rr));
+                    step = std::min(step, 2 * pm::acos(1 - tol / rr));
                 }
 
                 if (hmax > 0 && rr > 0) {
@@ -983,7 +992,7 @@ struct Builder {
         // the turn: the angle between the two halves
         const A3 h1 = pm - pa, h2 = pb - pm;
         const double c12 = norm(h1) > 0 && norm(h2) > 0 ? dot(h1, h2) / (norm(h1) * norm(h2)) : 1;
-        const bool split = depth < 14 && (dev > tol || c12 < std::cos(amax) || (hmax > 0 && L > hmax));
+        const bool split = depth < 14 && (dev > tol || c12 < pm::cos(amax) || (hmax > 0 && L > hmax));
 
         if (split && c.k != Curve::POLY) {
             sample(c, a, 0.5 * (a + b), depth + 1, T);
@@ -1467,7 +1476,7 @@ struct Builder {
                 double step = amax;
 
                 if (rad > tol) {
-                    step = std::min(step, 2 * std::acos(1 - tol / rad));
+                    step = std::min(step, 2 * pm::acos(1 - tol / rad));
                 }
 
                 int n = static_cast<int>(std::ceil(span / step));

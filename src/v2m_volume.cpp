@@ -5,6 +5,7 @@
 //
 // v2m_volume.cpp -- see v2m_volume.h.
 
+#include "v2m_math.h"
 #include "v2m_volume.h"
 
 #include <algorithm>
@@ -105,7 +106,7 @@ void apply_thresholds(LabelVolume& lv, const std::vector<float>& thresholds, flo
         float ws = 0.0f;
 
         for (int d = -R; d <= R; ++d) {
-            w[d + R] = std::exp(-0.5f * d * d / (sigma * sigma));
+            w[d + R] = pm::exp(-0.5f * d * d / (sigma * sigma));
             ws += w[d + R];
         }
 

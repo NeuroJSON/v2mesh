@@ -5,6 +5,7 @@
 // v2m_particles.cpp -- see v2m_particles.h. Host (OpenMP) driver of the seeding and
 // particle bodies; the round structure matches the device path.
 
+#include "v2m_math.h"
 #include "v2m_particles.h"
 
 #include <algorithm>
@@ -170,7 +171,7 @@ static void seed_junctions(const Grid& g, const RelaxParams& prm, Nodes& nd) {
         order[s] = static_cast<int>(s);
     }
 
-    std::sort(order.begin(), order.end(), [&](int p, int q) {
+    std::stable_sort(order.begin(), order.end(), [&](int p, int q) {
         return bkey[p] < bkey[q];
     });
     const int n = static_cast<int>(nd.size());
@@ -360,7 +361,7 @@ static void add_feature_nodes(const Grid& g, Nodes& nd) {
                     o[a] = q[a] + t * (q[3 + a] - q[a]);
                 }
             } else {
-                const float th = 6.28318531f * t, c = std::cos(th), s = std::sin(th);
+                const float th = 6.28318531f * t, c = pm::cos(th), s = pm::sin(th);
 
                 for (int a = 0; a < 3; ++a) {
                     o[a] = q[a] + q[6] * (c * u[a] + s * w[a]);
@@ -465,7 +466,7 @@ static void add_feature_nodes(const Grid& g, Nodes& nd) {
 
     for (int i = 0; i < 128; ++i) {
         const double zc = 1 - (2 * i + 1) / 128.0, rr = std::sqrt(std::max(0.0, 1 - zc * zc)), ph = 2.39996322972865 * i;
-        dirs.push_back({ { static_cast<float>(rr * std::cos(ph)), static_cast<float>(rr * std::sin(ph)), static_cast<float>(zc) } });
+        dirs.push_back({ { static_cast<float>(rr * pm::cos(ph)), static_cast<float>(rr * pm::sin(ph)), static_cast<float>(zc) } });
     }
 
     const size_t nc = fp.size() / 3;
@@ -847,10 +848,21 @@ void relax_cpu(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st)
         }
 
         if (fire) {
-            double pt = 0.0;   // serial: a fixed summation order keeps the run deterministic
+            double pt = 0.0;   // summed as k_stats does: floats by pairs in groups of 128, then in order
 
-            for (int i = 0; i < n; ++i) {
-                pt += pw[i];
+            for (int g0 = 0; g0 < n; g0 += 128) {
+                float lp[128];
+
+                for (int l = 0; l < 128; ++l) {
+                    lp[l] = g0 + l < n ? pw[g0 + l] : 0.0f;
+                }
+
+                for (int w = 64; w > 0; w >>= 1)
+                    for (int l = 0; l < w; ++l) {
+                        lp[l] += lp[l + w];
+                    }
+
+                pt += lp[0];
             }
 
             if (fc.update(pt)) {
@@ -878,7 +890,7 @@ void relax_cpu(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st)
         #pragma omp parallel for reduction(+ : hist[:32])
 
         for (int i = 0; i < n; ++i) {
-            const int b = mv[i] > 0.0f ? std::min(31, std::max(0, 20 + static_cast<int>(std::floor(std::log2(mv[i]))))) : 0;
+            const int b = v2m_log2_bin(mv[i]);
             ++hist[b];
         }
 
@@ -1073,7 +1085,7 @@ size_t protect_features(const Grid& g, Nodes& nd) {
             }
 
             rho = std::sqrt(rho);
-            dist = std::hypot(h, rho - q[6]);
+            dist = pm::hypot(h, rho - q[6]);
             const float a0 = std::fabs(nn[0]) < 0.9f ? 1.0f : 0.0f, a1 = a0 > 0 ? 0.0f : 1.0f;
             float u[3] = { -nn[2] * a1, nn[2] * a0, nn[0] * a1 - nn[1] * a0 };
             const float lu = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
@@ -1083,7 +1095,7 @@ size_t protect_features(const Grid& g, Nodes& nd) {
             }
 
             const float w[3] = { nn[1] * u[2] - nn[2] * u[1], nn[2] * u[0] - nn[0] * u[2], nn[0] * u[1] - nn[1] * u[0] };
-            t = std::atan2(rad[0] * w[0] + rad[1] * w[1] + rad[2] * w[2], rad[0] * u[0] + rad[1] * u[1] + rad[2] * u[2]);
+            t = pm::atan2(rad[0] * w[0] + rad[1] * w[1] + rad[2] * w[2], rad[0] * u[0] + rad[1] * u[1] + rad[2] * u[2]);
         }
     };
 

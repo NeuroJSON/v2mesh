@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "mex.h"
+#include "v2m_math.h"
 #include "v2m_2d.h"
 #include "v2m_log.h"
 #include "v2m_modes.h"
@@ -275,7 +276,7 @@ void mex2d(int nlhs, mxArray* plhs[], const mxArray* V, const mxArray* O) {
 
         if (!ps_given)
             for (int c = 0; c < 2; ++c) {
-                ps[c] = std::hypot(im.affine[c], im.affine[3 + c]);
+                ps[c] = tn::pm::hypot(im.affine[c], im.affine[3 + c]);
             }
     } else {   // MATLAB index space (1-based) scaled by the pixel size
         im.affine = { { ps[0], 0, ps[0], 0, ps[1], ps[1] } };

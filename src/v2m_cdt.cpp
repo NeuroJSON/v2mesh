@@ -227,7 +227,7 @@ void cdt_mesh(const Mesh& m, Mesh& out, CdtStats& st, double fill) {
     std::vector<double> X(static_cast<size_t>(nv) * 3);
 
     for (uint32_t v = 0; v < nv; ++v) {
-        tin.vertices[v]->getApproxXYZCoordinates(X[3 * v], X[3 * v + 1], X[3 * v + 2]);
+        tin.vertices[v]->getApproxXYZCoordinates(X[3 * v], X[3 * v + 1], X[3 * v + 2], true);
     }
 
     // 3. the compartments (ghost tets: the exterior, not flooded into)
@@ -593,7 +593,7 @@ void cdt_cells(const Mesh& m, SurfCells& sc) {
     std::vector<double> X(static_cast<size_t>(nv) * 3);
 
     for (uint32_t v = 0; v < nv; ++v) {
-        tin.vertices[v]->getApproxXYZCoordinates(X[3 * v], X[3 * v + 1], X[3 * v + 2]);
+        tin.vertices[v]->getApproxXYZCoordinates(X[3 * v], X[3 * v + 1], X[3 * v + 2], true);
     }
 
     // the compartments; one reaching the convex hull across a non-constraint

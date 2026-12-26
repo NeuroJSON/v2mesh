@@ -13,6 +13,7 @@
 // labels and interfaces are preserved; v2mesh's interface / junction / corner
 // nodes are additionally frozen.
 
+#include "v2m_math.h"
 #include "v2m_opt.h"
 
 #include <algorithm>
@@ -507,7 +508,7 @@ static double b2m_tet_min_dihedral(const double* pa, const double* pb,
     }
 
     dmax = dmax < -1.0 ? -1.0 : (dmax > 1.0 ? 1.0 : dmax);
-    return std::acos(dmax) * 57.29577951308232;
+    return pm::acos(dmax) * 57.29577951308232;
 }
 
 // Dihedral-angle quality report: the metric that actually matters for a tet mesh

@@ -4,6 +4,7 @@
 //
 // v2m_sdfshape.cpp -- see v2m_sdfshape.h.
 
+#include "v2m_math.h"
 #include "v2m_sdfshape.h"
 
 #include <algorithm>
@@ -407,7 +408,7 @@ class Parser {
             }
 
             // local -> world: Rz(theta) Ry(phi); world -> local: its transpose
-            const double ct = std::cos(th), st = std::sin(th), cp = std::cos(ph), sp = std::sin(ph);
+            const double ct = pm::cos(th), st = pm::sin(th), cp = pm::cos(ph), sp = pm::sin(ph);
             const double M[9] = { ct * cp, -st, ct * sp, st * cp, ct, st * sp, -sp, 0, cp };   // local -> world
             const double rm = std::max(r[0], std::max(r[1], r[2]));
             n = B.prim(V2M_SDF_ELLIPSOID, fv({ c[0], c[1], c[2], r[0], r[1], r[2], M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8] }),
@@ -1391,7 +1392,7 @@ void crossing_curves(ShapeScene& sc) {
                         const double th = 6.283185307179586 * t;
 
                         for (int a = 0; a < 3; ++a) {
-                            x[a] = q[a] + q[6] * (std::cos(th) * u[a] + std::sin(th) * w[a]);
+                            x[a] = q[a] + q[6] * (pm::cos(th) * u[a] + pm::sin(th) * w[a]);
                         }
                     }
                 };
@@ -1990,7 +1991,7 @@ std::vector<float> sdf_acute_points(const std::vector<float>& prog, const std::v
         int lab[ns];
 
         for (int k = 0; k < ns; ++k) {
-            const double th = 2 * 3.14159265358979 * k / ns, c = std::cos(th), s2 = std::sin(th);
+            const double th = 2 * 3.14159265358979 * k / ns, c = pm::cos(th), s2 = pm::sin(th);
             const double x[3] = { p[0] + eps * (c * u[0] + s2 * w[0]), p[1] + eps * (c * u[1] + s2 * w[1]), p[2] + eps * (c * u[2] + s2 * w[2]) };
             lab[k] = label(x);
         }
@@ -2053,9 +2054,9 @@ std::vector<float> sdf_acute_points(const std::vector<float>& prog, const std::v
 
             for (int i = 0; i <= 96; ++i) {
                 const double th = 2 * 3.14159265358979 * i / 96;
-                pts.push_back({ { q[0] + q[6] * (std::cos(th) * u[0] + std::sin(th) * w[0]),
-                                  q[1] + q[6] * (std::cos(th) * u[1] + std::sin(th) * w[1]),
-                                  q[2] + q[6] * (std::cos(th) * u[2] + std::sin(th) * w[2])
+                pts.push_back({ { q[0] + q[6] * (pm::cos(th) * u[0] + pm::sin(th) * w[0]),
+                                  q[1] + q[6] * (pm::cos(th) * u[1] + pm::sin(th) * w[1]),
+                                  q[2] + q[6] * (pm::cos(th) * u[2] + pm::sin(th) * w[2])
                                 } });
             }
         }
@@ -2173,7 +2174,7 @@ std::vector<float> sdf_feature_points(const std::vector<float>& prog, const std:
                     o[a] = q[a] + t * (q[3 + a] - q[a]);
                 } else {
                     const float th = 6.28318531f * t;
-                    o[a] = q[a] + q[6] * (std::cos(th) * u[a] + std::sin(th) * w[a]);
+                    o[a] = q[a] + q[6] * (pm::cos(th) * u[a] + pm::sin(th) * w[a]);
                 }
             }
         };

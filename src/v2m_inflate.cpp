@@ -5,6 +5,7 @@
 **  See v2m_inflate.h.
 *******************************************************************************/
 
+#include "v2m_math.h"
 #include "v2m_inflate.h"
 #include "v2m_omp.h"   // OmpThreadCap
 
@@ -428,6 +429,36 @@ std::vector<char> region_tets(const Mesh& m, const InflateSet& s, const std::vec
     return keep;
 }
 
+// the sums of f(i, s), i < m, s[0 .. K-1], in a fixed order whatever the threads: by blocks
+// of 4096 in parallel, then the blocks in order (an OpenMP reduction adds the threads' sums
+// as they finish: another last bit, and another surface, from run to run)
+template <int K, typename F>
+void block_sums(size_t m, double (&out)[K], const F& f) {
+    const int64_t B = 4096, n = static_cast<int64_t>(m), nb = (n + B - 1) / B;
+    std::vector<double> part(static_cast<size_t>(nb) * K, 0.0);
+    #pragma omp parallel for schedule(static)
+
+    for (int64_t b = 0; b < nb; ++b) {
+        double s[K] = {};
+
+        for (int64_t i = b * B; i < std::min<int64_t>(n, (b + 1) * B); ++i) {
+            f(i, s);
+        }
+
+        for (int k = 0; k < K; ++k) {
+            part[static_cast<size_t>(b * K + k)] = s[k];
+        }
+    }
+
+    for (int k = 0; k < K; ++k) {
+        out[k] = 0.0;
+
+        for (int64_t b = 0; b < nb; ++b) {
+            out[k] += part[static_cast<size_t>(b * K + k)];
+        }
+    }
+}
+
 // Jacobi-preconditioned CG on three right-hand sides at once (interleaved x y z), A applied by
 // `apply`, x warm-started; each component stopped when its preconditioned residual is below
 // tol^2 of b's (a relative 1e-6: 1e-4 mm on a head) -- the vector updates and the dot
@@ -437,10 +468,8 @@ int pcg3(size_t m, const std::vector<double>& diag,
           std::vector<double>& x, double tol, int maxit) {
     std::vector<double> r(3 * m), z(3 * m), q(3 * m), Aq(3 * m);
     apply(x, Aq);
-    double rz0 = 0, rz1 = 0, rz2 = 0, b0 = 0, b1 = 0, b2 = 0;
-    #pragma omp parallel for reduction(+ : rz0, rz1, rz2, b0, b1, b2) schedule(static)
-
-    for (int64_t i = 0; i < static_cast<int64_t>(m); ++i) {
+    double s0[6];
+    block_sums(m, s0, [&](int64_t i, double* s) {
         const size_t j = 3 * static_cast<size_t>(i);
 
         for (int c = 0; c < 3; ++c) {
@@ -449,16 +478,14 @@ int pcg3(size_t m, const std::vector<double>& diag,
             q[j + c] = z[j + c];
         }
 
-        rz0 += r[j] * z[j];
-        rz1 += r[j + 1] * z[j + 1];
-        rz2 += r[j + 2] * z[j + 2];
-        b0 += b[j] * b[j] / diag[static_cast<size_t>(i)];
-        b1 += b[j + 1] * b[j + 1] / diag[static_cast<size_t>(i)];
-        b2 += b[j + 2] * b[j + 2] / diag[static_cast<size_t>(i)];
-    }
+        for (int c = 0; c < 3; ++c) {
+            s[c] += r[j + c] * z[j + c];
+            s[3 + c] += b[j + c] * b[j + c] / diag[static_cast<size_t>(i)];
+        }
+    });
 
-    double rz[3] = { rz0, rz1, rz2 };
-    const double bb[3] = { std::max(b0, 1e-30), std::max(b1, 1e-30), std::max(b2, 1e-30) };
+    double rz[3] = { s0[0], s0[1], s0[2] };
+    const double bb[3] = { std::max(s0[3], 1e-30), std::max(s0[4], 1e-30), std::max(s0[5], 1e-30) };
 
     int it = 0;
 
@@ -468,35 +495,28 @@ int pcg3(size_t m, const std::vector<double>& diag,
         }
 
         apply(q, Aq);
-        double qa0 = 0, qa1 = 0, qa2 = 0;
-        #pragma omp parallel for reduction(+ : qa0, qa1, qa2) schedule(static)
-
-        for (int64_t i = 0; i < static_cast<int64_t>(m); ++i) {
+        double qa[3], rn[3];
+        block_sums(m, qa, [&](int64_t i, double* s) {
             const size_t j = 3 * static_cast<size_t>(i);
-            qa0 += q[j] * Aq[j];
-            qa1 += q[j + 1] * Aq[j + 1];
-            qa2 += q[j + 2] * Aq[j + 2];
-        }
 
-        const double al[3] = { qa0 > 0.0 ? rz[0] / qa0 : 0.0, qa1 > 0.0 ? rz[1] / qa1 : 0.0, qa2 > 0.0 ? rz[2] / qa2 : 0.0 };
-        double n0 = 0, n1 = 0, n2 = 0;
-        #pragma omp parallel for reduction(+ : n0, n1, n2) schedule(static)
+            for (int c = 0; c < 3; ++c) {
+                s[c] += q[j + c] * Aq[j + c];
+            }
+        });
 
-        for (int64_t i = 0; i < static_cast<int64_t>(m); ++i) {
+        const double al[3] = { qa[0] > 0.0 ? rz[0] / qa[0] : 0.0, qa[1] > 0.0 ? rz[1] / qa[1] : 0.0, qa[2] > 0.0 ? rz[2] / qa[2] : 0.0 };
+        block_sums(m, rn, [&](int64_t i, double* s) {
             const size_t j = 3 * static_cast<size_t>(i);
 
             for (int c = 0; c < 3; ++c) {
                 x[j + c] += al[c] * q[j + c];
                 r[j + c] -= al[c] * Aq[j + c];
                 z[j + c] = r[j + c] / diag[static_cast<size_t>(i)];
+                s[c] += r[j + c] * z[j + c];
             }
+        });
 
-            n0 += r[j] * z[j];
-            n1 += r[j + 1] * z[j + 1];
-            n2 += r[j + 2] * z[j + 2];
-        }
-
-        const double be[3] = { rz[0] > 0.0 ? n0 / rz[0] : 0.0, rz[1] > 0.0 ? n1 / rz[1] : 0.0, rz[2] > 0.0 ? n2 / rz[2] : 0.0 };
+        const double be[3] = { rz[0] > 0.0 ? rn[0] / rz[0] : 0.0, rz[1] > 0.0 ? rn[1] / rz[1] : 0.0, rz[2] > 0.0 ? rn[2] / rz[2] : 0.0 };
         #pragma omp parallel for schedule(static)
 
         for (int64_t i = 0; i < static_cast<int64_t>(m); ++i)
@@ -504,9 +524,9 @@ int pcg3(size_t m, const std::vector<double>& diag,
                 q[3 * static_cast<size_t>(i) + c] = z[3 * static_cast<size_t>(i) + c] + be[c] * q[3 * static_cast<size_t>(i) + c];
             }
 
-        rz[0] = n0;
-        rz[1] = n1;
-        rz[2] = n2;
+        rz[0] = rn[0];
+        rz[1] = rn[1];
+        rz[2] = rn[2];
     }
 
     return it;
@@ -890,7 +910,7 @@ static void inflate_impl(Mesh& m, const InflateParams& p, InflateStats& st, cons
         if (p.verbose && set.side != 0) {
             const double deg = 180.0 / 3.14159265358979323846;
             std::fprintf(stderr, "[infl]  %s: midline x + %.2f y + %.2f z = %.1f (yaw %.1f, roll %.1f deg)\n", set.name.c_str(),
-                         plane[0], plane[1], plane[2], std::atan(plane[0]) * deg, std::atan(plane[1]) * deg);
+                         plane[0], plane[1], plane[2], pm::atan(plane[0]) * deg, pm::atan(plane[1]) * deg);
         }
 
         std::sort(F.begin(), F.end());
@@ -1898,7 +1918,7 @@ static void inflate_impl(Mesh& m, const InflateParams& p, InflateStats& st, cons
         for (size_t c = 0; c < ncs; ++c) {
             const bool byvol = !by_area && closed[c] && encl[c] * encl0[c] > 0.0 && std::fabs(encl[c]) > 1e-3 * std::fabs(encl0[c]);
             const bool byar = !byvol && area[c] > 1e-3 * area0[c] && (by_area || !closed[c]);
-            sc[c] = byvol ? std::cbrt(encl0[c] / encl[c]) : byar ? std::sqrt(area0[c] / area[c]) : 1.0;
+            sc[c] = byvol ? pm::cbrt(encl0[c] / encl[c]) : byar ? std::sqrt(area0[c] / area[c]) : 1.0;
             sc[c] = std::min(1.1, std::max(0.9, sc[c]));
         }
 

@@ -1,4 +1,5 @@
 #include "delaunay.h"
+#include "v2m_math.h" // v2mesh: cbrt
 #include <float.h>
 #include <iomanip>
 
@@ -1231,7 +1232,8 @@ double tetEnergy(const pointType *p1, const pointType* p2, const pointType* p3, 
     const double det = j1.tripleProd(j3, j2);
     if (det <= 0) return DBL_MAX;
 
-    return num / pow(det, (2.0/3.0));
+    const double c = tn::pm::cbrt(det); // v2mesh: the same on every system (was pow(det, 2/3))
+    return num / (c * c);
 }
 
 // 2-3 swap

@@ -370,7 +370,7 @@ void PLCx::makeVertexTriangleMap(PLCface& f, std::vector<std::vector<uint32_t>>&
 void PLCx::mergePreEdges(){
 
   // sort edges by lexicografic non-descending endpoints
-  std::sort(edges.begin(), edges.end(), PLCedge::vertexSortFunc);
+  std::stable_sort(edges.begin(), edges.end(), PLCedge::vertexSortFunc); // v2mesh: stable (ties)
 
   for(uint32_t ei=0; ei < edges.size()-1; ){
     PLCedge& e = edges[ei];
@@ -633,8 +633,9 @@ bool PLCx::splitMissingEdge(uint32_t mei) {
 
 int myrand(void)
 {
-    static int h = 1;
-    return(((h = h * 214013L + 2531011L) >> 16) & 0x7fff);
+    static uint32_t h = 1; // v2mesh: unsigned 32-bit (was int, through a long: 32 or 64 bits), the same numbers
+    h = h * 214013u + 2531011u;
+    return (int)((h >> 16) & 0x7fff);
 }
 
 template< class T > void shuffle_vec(T first, T last)
@@ -829,7 +830,7 @@ void PLCx::makePLCfaces() {
     }
 
     // Transform halfedges into full edges
-    std::sort(iEdges.begin(), iEdges.end());
+    std::stable_sort(iEdges.begin(), iEdges.end()); // v2mesh: stable (ties)
     iEdge* prev = &iEdges[0];
     for (size_t i = 1; i < iEdges.size(); i++) 
         if (iEdges[i] == *prev) prev->absorb(iEdges[i]);

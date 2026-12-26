@@ -34,9 +34,10 @@ void reorderVertices(double* coordinates, uint32_t numVertices, uint32_t* triVer
     for (uint32_t b = 0; b < blocks.size(); b++) {
         const vBlock block = blocks[b];
         const uint32_t dir_split = block.dir_split;
-        if (dir_split == 0) std::sort(revertices.begin() + block.begin, revertices.begin() + block.end, reVertex::lessThanOnX);
-        else if (dir_split == 1) std::sort(revertices.begin() + block.begin, revertices.begin() + block.end, reVertex::lessThanOnY);
-        else std::sort(revertices.begin() + block.begin, revertices.begin() + block.end, reVertex::lessThanOnZ);
+        // v2mesh: stable -- equal coordinates kept their order by the C++ library at hand
+        if (dir_split == 0) std::stable_sort(revertices.begin() + block.begin, revertices.begin() + block.end, reVertex::lessThanOnX);
+        else if (dir_split == 1) std::stable_sort(revertices.begin() + block.begin, revertices.begin() + block.end, reVertex::lessThanOnY);
+        else std::stable_sort(revertices.begin() + block.begin, revertices.begin() + block.end, reVertex::lessThanOnZ);
         const uint32_t block_mid = (block.begin + block.end) >> 1;
         if (block_mid != block.begin && block_mid != block.end) {
             blocks.push_back(vBlock(block.begin, block_mid, (dir_split + 1) % 3));

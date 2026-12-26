@@ -4,6 +4,7 @@
 //
 // v2m_tetra.cpp -- see v2m_tetra.h.
 
+#include "v2m_math.h"
 #include "v2m_tetra.h"
 #include "v2m_opt.h"
 
@@ -118,7 +119,8 @@ void tet_quality(const double* p[4], double& mindih, double& jl, double& vol) {
     const double v6 = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) +
                       a[2] * (b[0] * c[1] - b[1] * c[0]);
     vol = std::fabs(v6) / 6.0;
-    jl = l2 > 0 ? 12.0 * std::pow(3.0 * vol, 2.0 / 3.0) / l2 : 0.0;
+    const double c3 = pm::cbrt(3.0 * vol);
+    jl = l2 > 0 ? 12.0 * (c3 * c3) / l2 : 0.0;
     // face normals, outward by orientation against the opposite vertex
     double n[4][3];
 
@@ -153,7 +155,7 @@ void tet_quality(const double* p[4], double& mindih, double& jl, double& vol) {
         for (int j = i + 1; j < 4; ++j) {
             double cs = -(n[i][0] * n[j][0] + n[i][1] * n[j][1] + n[i][2] * n[j][2]);
             cs = cs < -1 ? -1 : (cs > 1 ? 1 : cs);
-            mindih = std::min(mindih, std::acos(cs) * 57.29577951308232);
+            mindih = std::min(mindih, pm::acos(cs) * 57.29577951308232);
         }
 }
 
@@ -314,7 +316,7 @@ static bool dt_move_vertex(::TetMesh& T, uint32_t v, const double* np) {
         return false;
     }
 
-    std::sort(lf.begin(), lf.end(), [](const LinkFace& x, const LinkFace& y) {
+    std::stable_sort(lf.begin(), lf.end(), [](const LinkFace& x, const LinkFace& y) {
         return std::lexicographical_compare(x.k, x.k + 3, y.k, y.k + 3);
     });
     auto find_face = [&](uint32_t a, uint32_t b, uint32_t c) -> LinkFace* {
@@ -2533,7 +2535,7 @@ static size_t smooth_surfaces(Nodes& nd, TetOut& m, const SurfSmoothParams& ss, 
             x.t = t;
         }
 
-    std::sort(fc.begin(), fc.end(), [](const Fc& a, const Fc& b) {
+    std::stable_sort(fc.begin(), fc.end(), [](const Fc& a, const Fc& b) {
         return a.v[0] != b.v[0] ? a.v[0] < b.v[0] : a.v[1] != b.v[1] ? a.v[1] < b.v[1] : a.v[2] < b.v[2];
     });
     // the interface faces: (nodes, the label pair low * 65536 + high); oriented
@@ -2925,7 +2927,7 @@ static void tet_dihedral(const double* p[4], double& mindih, double& vol) {
             cm = std::max(cm, -(n[i][0] * n[j][0] + n[i][1] * n[j][1] + n[i][2] * n[j][2]));
         }
 
-    mindih = std::min(180.0, std::acos(cm > 1 ? 1 : cm) * 57.29577951308232);
+    mindih = std::min(180.0, pm::acos(cm > 1 ? 1 : cm) * 57.29577951308232);
 }
 
 static size_t smooth_interior(const Grid& g, Nodes& nd, TetOut& m, int passes) {

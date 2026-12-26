@@ -7,6 +7,7 @@
 // 4-D .nii[.gz] directly (the siamize reader is 3-D only). The volume stays in
 // its file's voxel order; the affine maps it to world coordinates.
 
+#include "v2m_math.h"
 #include "v2m_tpm.h"
 
 #include <algorithm>
@@ -402,7 +403,7 @@ void smooth3(std::vector<float>& f, size_t off, int nx, int ny, int nz, float si
     float ws = 0.0f;
 
     for (int d = -R; d <= R; ++d) {
-        w[d + R] = std::exp(-0.5f * d * d / (sigma * sigma));
+        w[d + R] = pm::exp(-0.5f * d * d / (sigma * sigma));
         ws += w[d + R];
     }
 
@@ -1018,12 +1019,13 @@ std::vector<int> apply_tpm(const Tpm& t, const TpmOptions& o, LabelVolume& lv, s
     const double vv = lv.voxelsize[0] * lv.voxelsize[1] * lv.voxelsize[2];
     lv.soft_volume.assign(nlab, 0.0);
 
-    for (int l = 0; l < nlab; ++l) {
+    #pragma omp parallel for schedule(static)
+
+    for (int l = 0; l < nlab; ++l) {   // (each label's sum in order: the same with any thread count)
         double s = 0.0;
         const float* P = lv.prob.data() + static_cast<size_t>(l) * nv;
-        #pragma omp parallel for reduction(+ : s) schedule(static)
 
-        for (int64_t v = 0; v < static_cast<int64_t>(nv); ++v) {
+        for (size_t v = 0; v < nv; ++v) {
             s += P[v];
         }
 
@@ -1081,7 +1083,7 @@ std::vector<int> apply_tpm(const Tpm& t, const TpmOptions& o, LabelVolume& lv, s
                     }
                 }
 
-        std::sort(ball.begin(), ball.end(), [](const Off & p, const Off & q) {
+        std::stable_sort(ball.begin(), ball.end(), [](const Off & p, const Off & q) {
             return p.d2 < q.d2;
         });
         std::vector<char> hit(nv, 0);

@@ -4,6 +4,7 @@
 //
 // v2m_shapes.cpp -- see v2m_shapes.h.
 
+#include "v2m_math.h"
 #include "v2m_shapes.h"
 
 #include <cmath>
@@ -91,16 +92,16 @@ LabelVolume make_shape(const std::string& name, int n) {
             if (r < 1e-9) {
                 return 1;
             }
-            const double th = std::acos(z / r), ph = std::atan2(y, x);
-            return r < 0.6 * (1.0 + 0.12 * std::sin(6 * th) * std::sin(6 * ph)) ? 1 : 0;
+            const double th = pm::acos(z / r), ph = pm::atan2(y, x);
+            return r < 0.6 * (1.0 + 0.12 * pm::sin(6 * th) * pm::sin(6 * ph)) ? 1 : 0;
         });
     }
 
     if (name == "gyroid") {   // a gyroid sheet (thickness 0.5) inside a ball: very concave
         return rasterize(n, [](double x, double y, double z) {
             const double s = 2.0 * kPi * 1.2;
-            const double gy = std::sin(s * x) * std::cos(s * y) + std::sin(s * y) * std::cos(s * z) +
-                              std::sin(s * z) * std::cos(s * x);
+            const double gy = pm::sin(s * x) * pm::cos(s * y) + pm::sin(s * y) * pm::cos(s * z) +
+                              pm::sin(s * z) * pm::cos(s * x);
             return (std::fabs(gy) < 0.5 && x * x + y * y + z * z < 0.85 * 0.85) ? 1 : 0;
         });
     }
@@ -136,7 +137,7 @@ LabelVolume make_shape(const std::string& name, int n) {
             }
             for (int t = 0; t < 3; ++t) {
                 const double a = 2.0 * kPi * (z * 0.8 + t / 3.0);
-                const double cx = 0.35 * std::cos(a), cy = 0.35 * std::sin(a);
+                const double cx = 0.35 * pm::cos(a), cy = 0.35 * pm::sin(a);
                 if ((x - cx) * (x - cx) + (y - cy) * (y - cy) < 0.17 * 0.17) {
                     return t + 1;
                 }
@@ -250,8 +251,8 @@ LabelVolume make_shape(const std::string& name, int n) {
     if (name == "graygyroid") {   // a gyroid sheet (|g| < 0.5) with a core (|g| < 0.25), in a ball
         return rasterize_gray(n, [](double x, double y, double z) {
             const double k = 2.0 * kPi * 1.5;
-            const double gv = std::sin(k * x) * std::cos(k * y) + std::sin(k * y) * std::cos(k * z) +
-                              std::sin(k * z) * std::cos(k * x);
+            const double gv = pm::sin(k * x) * pm::cos(k * y) + pm::sin(k * y) * pm::cos(k * z) +
+                              pm::sin(k * z) * pm::cos(k * x);
             return std::fmin(0.5 - std::fabs(gv), 3.0 * (0.75 - std::sqrt(x * x + y * y + z * z)));
         }, { 0.0f, 0.25f });
     }

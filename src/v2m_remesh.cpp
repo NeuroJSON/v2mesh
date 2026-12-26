@@ -493,7 +493,7 @@ void build_regions(const Mesh& m, Regions& R, RasterStats& st, const SurfLabelOp
         // a shell labelled as the region around it bounds that region from
         // inside: a hole in it, the label of the region around that (0 outside)
         std::vector<int> by_depth(order);
-        std::sort(by_depth.begin(), by_depth.end(), [&](int a, int b) {
+        std::stable_sort(by_depth.begin(), by_depth.end(), [&](int a, int b) {
             return depth[static_cast<size_t>(a)] < depth[static_cast<size_t>(b)];
         });
         std::vector<int> eff(shell_label);

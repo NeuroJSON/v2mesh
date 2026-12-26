@@ -379,7 +379,8 @@ public:
 
     inline vector3d() { }
     inline vector3d(const double x, const double y, const double z) { c[0] = x; c[1] = y; c[2] = z; }
-    inline vector3d(const pointType* p) { p->getApproxXYZCoordinates(c[0], c[1], c[2]); }
+    // v2mesh: from the exact expansion (true) -- the interval's middle differs between instruction sets
+    inline vector3d(const pointType* p) { p->getApproxXYZCoordinates(c[0], c[1], c[2], true); }
 
     inline vector3d operator+(const vector3d& v) const { return vector3d(c[0] + v.c[0], c[1] + v.c[1], c[2] + v.c[2]); }
     inline vector3d operator-(const vector3d& v) const { return vector3d(c[0] - v.c[0], c[1] - v.c[1], c[2] - v.c[2]); }

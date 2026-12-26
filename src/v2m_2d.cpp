@@ -5,6 +5,7 @@
 // v2m_2d.cpp -- see v2m_2d.h. Pixel (i, j) has its centre at (i vx, j vy) (grid
 // mm); outside the image is the exterior (label 0).
 
+#include "v2m_math.h"
 #include "v2m_2d.h"
 
 #include <algorithm>
@@ -150,7 +151,7 @@ struct Field {
 
         double gx, gy;
 
-        if (std::fabs(psi(a, b, X, Y, &gx, &gy)) > 1e-4 || std::hypot(X - x0, Y - y0) > rad) {
+        if (std::fabs(psi(a, b, X, Y, &gx, &gy)) > 1e-4 || pm::hypot(X - x0, Y - y0) > rad) {
             return false;
         }
 
@@ -170,7 +171,7 @@ void smooth1d(std::vector<float>& f, int nx, int ny, double sigma, float outside
     float ws = 0;
 
     for (int d = -R; d <= R; ++d) {
-        w[d + R] = static_cast<float>(std::exp(-0.5 * d * d / (sigma * sigma)));
+        w[d + R] = static_cast<float>(pm::exp(-0.5 * d * d / (sigma * sigma)));
         ws += w[d + R];
     }
 
@@ -405,7 +406,7 @@ double tri_quality(const double* a, const double* b, const double* c, double* mi
     if (min_angle) {
         const double A = std::sqrt(l0), B = std::sqrt(l1), C = std::sqrt(l2);
         auto ang = [](double opp, double s1, double s2) {
-            return std::acos(std::max(-1.0, std::min(1.0, (s1 * s1 + s2 * s2 - opp * opp) / (2 * s1 * s2))));
+            return pm::acos(std::max(-1.0, std::min(1.0, (s1 * s1 + s2 * s2 - opp * opp) / (2 * s1 * s2))));
         };
         *min_angle = 57.29577951308232 * std::min(ang(A, B, C), std::min(ang(B, A, C), ang(C, A, B)));
     }
@@ -774,7 +775,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
                             }
 
                             const float lim = H[a + static_cast<size_t>(nx) * b] +
-                                              static_cast<float>(o.grad * std::hypot(di * F.vx, dj * F.vy));
+                                              static_cast<float>(o.grad * pm::hypot(di * F.vx, dj * F.vy));
 
                             if (h > lim + 1e-6f) {
                                 h = lim;
@@ -868,7 +869,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
                 }
             }
 
-            if (!ok || std::hypot(x - (i + 0.5) * F.vx, y - (j + 0.5) * F.vy) > 1.5 * vmin) {
+            if (!ok || pm::hypot(x - (i + 0.5) * F.vx, y - (j + 0.5) * F.vy) > 1.5 * vmin) {
                 continue;
             }
 
@@ -879,7 +880,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
             bool near = false;   // one node per junction
 
             for (size_t q = 0; q < typ.size() && !near; ++q) {
-                near = std::hypot(P[2 * q] - x, P[2 * q + 1] - y) < 0.5 * h_at(x, y);
+                near = pm::hypot(P[2 * q] - x, P[2 * q + 1] - y) < 0.5 * h_at(x, y);
             }
 
             if (!near) {
@@ -893,9 +894,9 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
     st.junctions = typ.size();
     // lattices: level k keeps the points whose size quantizes to k
     const int L = std::max(1, o.nseed);
-    const double ratio = hmax > hmin ? std::log(hmax / hmin) / std::max(1, L - 1) : 0.0;
+    const double ratio = hmax > hmin ? pm::log(hmax / hmin) / std::max(1, L - 1) : 0.0;
     auto level = [&](double h) {
-        return ratio > 0 ? std::min(L - 1, std::max(0, static_cast<int>(std::lround(std::log(h / hmin) / ratio)))) : 0;
+        return ratio > 0 ? std::min(L - 1, std::max(0, static_cast<int>(std::lround(pm::log(h / hmin) / ratio)))) : 0;
     };
     const size_t nj = typ.size();
     const double jcell = std::max(1e-9, 0.5 * hmax);
@@ -909,7 +910,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
     }
 
     for (int k = 0; k < (ratio > 0 ? L : 1); ++k) {
-        const double s = hmin * std::exp(ratio * k);
+        const double s = hmin * pm::exp(ratio * k);
         const double dy = s * std::sqrt(3.0) / 2;
 
         for (int r = 0; r * dy <= Hh + 0.5 * F.vy; ++r)
@@ -935,7 +936,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
 
                         if (itb != jbins.end())
                             for (int q : itb->second)
-                                if (std::hypot(P[2 * q] - x, P[2 * q + 1] - y) < 0.5 * h) {
+                                if (pm::hypot(P[2 * q] - x, P[2 * q + 1] - y) < 0.5 * h) {
                                     near = true;
                                     break;
                                 }
@@ -991,7 +992,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
                             continue;
                         }
 
-                        const double d = std::hypot(P[2 * j] - x, P[2 * j + 1] - y);
+                        const double d = pm::hypot(P[2 * j] - x, P[2 * j + 1] - y);
 
                         if (d < R) {
                             c.push_back({ d, j });
@@ -1036,7 +1037,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
         if (sec >= 0 && mg < 0.45) {
             double gx, gy;
             const double p = F.psi(lab[i], sec, x, y, &gx, &gy);
-            const double g = std::hypot(gx, gy);
+            const double g = pm::hypot(gx, gy);
 
             if (g > 1e-12 && std::fabs(p) / g < o.snap * h) {
                 double X = x, Y = y;
@@ -1093,7 +1094,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
                 const bool junc = typ[j] == T_JUNCTION;
 
                 if ((same && j < i) || junc) {
-                    const double d = std::hypot(P[2 * j] - P[2 * i], P[2 * j + 1] - P[2 * i + 1]);
+                    const double d = pm::hypot(P[2 * j] - P[2 * i], P[2 * j + 1] - P[2 * i + 1]);
 
                     if (d < 0.6 * 0.5 * (hi + h_at(P[2 * j], P[2 * j + 1]))) {
                         drop[i] = 1;
@@ -1163,7 +1164,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
 
             for (int q = 0; q < nnb[i]; ++q) {
                 const int j = nbr[static_cast<size_t>(i) * K + q];
-                const double ex = x - P[2 * j], ey = y - P[2 * j + 1], l = std::hypot(ex, ey);
+                const double ex = x - P[2 * j], ey = y - P[2 * j + 1], l = pm::hypot(ex, ey);
                 const double l0 = ((typ[i] != T_INTERIOR && typ[j] != T_INTERIOR) ? o.fsurf : o.fscale) * 0.5 *
                                   (hi + h_at(P[2 * j], P[2 * j + 1]));
 
@@ -1174,7 +1175,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
             }
 
             double dx = o.dt * fx, dy = o.dt * fy;
-            const double dl = std::hypot(dx, dy), cap = 0.2 * hi;
+            const double dl = pm::hypot(dx, dy), cap = 0.2 * hi;
 
             if (dl > cap) {
                 dx *= cap / dl;
@@ -1191,7 +1192,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
             } else {   // glide: the tangential part, then back onto the curve
                 double gx, gy;
                 F.psi(lab[i], pa[i], x, y, &gx, &gy);
-                const double g = std::hypot(gx, gy);
+                const double g = pm::hypot(gx, gy);
 
                 if (g < 1e-12) {
                     continue;
@@ -1206,7 +1207,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
                 }
             }
 
-            maxmove = std::max(maxmove, std::hypot(P2[2 * i] - x, P2[2 * i + 1] - y) / hi);
+            maxmove = std::max(maxmove, pm::hypot(P2[2 * i] - x, P2[2 * i + 1] - y) / hi);
         }
 
         P.swap(P2);
@@ -1354,7 +1355,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
 
                 ++bad;
                 double x = 0.5 * (P[2 * e0] + P[2 * e1]), y = 0.5 * (P[2 * e0 + 1] + P[2 * e1 + 1]);
-                const double el = std::hypot(P[2 * e0] - P[2 * e1], P[2 * e0 + 1] - P[2 * e1 + 1]);
+                const double el = pm::hypot(P[2 * e0] - P[2 * e1], P[2 * e0 + 1] - P[2 * e1 + 1]);
 
                 if (F.project(la, lb, x, y, 0.6 * el)) {
                     fixes.push_back({ x, y, la, lb });
@@ -1446,7 +1447,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
                     }
 
                     for (int j : itb->second) {
-                        const double d = std::hypot(P[2 * j] - f.x, P[2 * j + 1] - f.y);
+                        const double d = pm::hypot(P[2 * j] - f.x, P[2 * j + 1] - f.y);
                         // a node on another interface (two interfaces ~ a pixel apart in
                         // a thin layer) only needs 0.35 pixel clear; the rest 0.25 h
                         const bool other = typ[j] != T_INTERIOR && !(has(j, f.a) && has(j, f.b));
@@ -1570,7 +1571,7 @@ void mesh2d(Image2D& im, const Mesh2DOptions& o, Mesh2D& out, Mesh2DStats& st) {
 
             for (int q = 0; q < 3; ++q) {
                 const int a = v[(q + 1) % 3], b = v[(q + 2) % 3];
-                const double l = std::hypot(P[2 * a] - P[2 * b], P[2 * a + 1] - P[2 * b + 1]);
+                const double l = pm::hypot(P[2 * a] - P[2 * b], P[2 * a + 1] - P[2 * b + 1]);
 
                 if (l > best) {
                     best = l;

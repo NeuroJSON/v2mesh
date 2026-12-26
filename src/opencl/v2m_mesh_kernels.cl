@@ -149,8 +149,31 @@ inline double edge_cos(double3 o, double3 e, double3 a, double3 b) {
     const double3 ev = e - o, n1 = cross_(ev, a - o), n2 = cross_(ev, b - o);
     return dot_(n1, n2) / (sqrt(dot_(n1, n1)) * sqrt(dot_(n2, n2)) + 1e-300);
 }
+// acos as v2m_math.h's (the built-in one may differ from the host's in the last bit)
+inline double acos_(double x) {
+    const double pio2_hi = 1.57079632679489655800e+00, pio2_lo = 6.12323399573676603587e-17;
+    const double a = fabs(x);
+
+    if (!(a < 1.0)) {
+        return x > 0 ? 0.0 : 2.0 * pio2_hi;
+    }
+
+    const double z = a < 0.5 ? x * x : (1.0 - a) * 0.5;
+    const double p = z * (1.66666666666666657415e-01 + z * (-3.25565818622400915405e-01 + z * (2.01212532134862925881e-01 +
+                          z * (-4.00555345006794114027e-02 + z * (7.91534994289814532176e-04 + z * 3.47933107596021167570e-05)))));
+    const double q = 1.0 + z * (-2.40339491173441421878e+00 + z * (2.02094576023350569471e+00 + z * (-6.88283971605453293030e-01 +
+                                z * 7.70381505559019352791e-02)));
+    const double r = p / q;
+
+    if (a < 0.5) {
+        return pio2_hi - (x - (pio2_lo - x * r));
+    }
+
+    const double s = sqrt(z);
+    return x < 0 ? 2.0 * (pio2_hi - (s + (r * s - pio2_lo))) : 2.0 * (s + r * s);
+}
 inline double deg(double c) {
-    return acos(c) * 57.29577951308232;
+    return acos_(c) * 57.29577951308232;
 }
 inline double max_cos(double3 a, double3 b, double3 c, double3 d) {
     double m = fmax(-1.0, edge_cos(a, b, c, d));

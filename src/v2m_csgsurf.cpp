@@ -4,6 +4,7 @@
 //
 // v2m_csgsurf.cpp -- see v2m_csgsurf.h.
 
+#include "v2m_math.h"
 #include "v2m_csgsurf.h"
 
 #include <algorithm>
@@ -146,7 +147,7 @@ struct Csg {
             case V2M_SDF_TORUS: {
                 const A3 d = p - F.a;
                 const double h = dot(d, F.z), rho = norm(d - h * F.z);
-                return F.r2 - std::hypot(rho - F.r, h);
+                return F.r2 - pm::hypot(rho - F.r, h);
             }
 
             default: {   // a cylinder, a cone: the side and the two caps
@@ -183,7 +184,7 @@ struct Csg {
         const A3 h1 = pm - pa, h2 = pb - pm;
         const double c12 = norm(h1) > 0 && norm(h2) > 0 ? dot(h1, h2) / (norm(h1) * norm(h2)) : 1;
 
-        if (depth < 16 && (depth < 1 || dev > tol || c12 < std::cos(amax) || (hmax > 0 && L > hmax))) {
+        if (depth < 16 && (depth < 1 || dev > tol || c12 < pm::cos(amax) || (hmax > 0 && L > hmax))) {
             sample(e, a, m, pa, pm, depth + 1, T);
             sample(e, m, b, pm, pb, depth + 1, T);
         } else {
@@ -414,7 +415,7 @@ const A3 a = std::fabs(f.z[0]) < 0.9 ? A3{ { 1, 0, 0 } } :
             } else {
                 S.k = Surf::CONE;
                 S.r = ra;
-                S.ang = std::atan((rb - ra) / L);
+                S.ang = pm::atan((rb - ra) / L);
             }
 
             int rA[2], rB[2];
@@ -1455,7 +1456,7 @@ const A3 a = std::fabs(f.z[0]) < 0.9 ? A3{ { 1, 0, 0 } } :
             uses[t] += 2;
         }
 
-        const double cmin = std::cos(amax);
+        const double cmin = pm::cos(amax);
 
         for (Chain& ch : C) {
             if (ch.n.size() < 3) {
@@ -1622,8 +1623,8 @@ const A3 a = std::fabs(f.z[0]) < 0.9 ? A3{ { 1, 0, 0 } } :
             su = sv = 0;
 
             for (int k = 0; k <= 8; ++k) {
-                const double uk = G.u0 + (G.u1 - G.u0) * (0.5 + 0.49 * std::cos(kPi * k / 8));
-                const double vk = G.v0 + (G.v1 - G.v0) * (0.5 + 0.49 * std::cos(kPi * k / 8));
+                const double uk = G.u0 + (G.u1 - G.u0) * (0.5 + 0.49 * pm::cos(kPi * k / 8));
+                const double vk = G.v0 + (G.v1 - G.v0) * (0.5 + 0.49 * pm::cos(kPi * k / 8));
                 const double um = 0.5 * (G.u0 + G.u1), vm = 0.5 * (G.v0 + G.v1);
                 su = std::max(su, norm(G.S.eval(um + du, vk) - G.S.eval(um - du, vk)) / (2 * du));
                 sv = std::max(sv, norm(G.S.eval(uk, vm + dv) - G.S.eval(uk, vm - dv)) / (2 * dv));
@@ -1905,7 +1906,7 @@ const A3 a = std::fabs(f.z[0]) < 0.9 ? A3{ { 1, 0, 0 } } :
             ord[i] = i;
         }
 
-        std::sort(ord.begin(), ord.end(), [&](size_t a, size_t b) {
+        std::stable_sort(ord.begin(), ord.end(), [&](size_t a, size_t b) {
             return X[3 * a] < X[3 * b];
         });
         std::vector<int32_t> to(n);

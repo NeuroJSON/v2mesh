@@ -301,6 +301,7 @@ struct FacetCDT {
                 }
             }
 
+            std::sort(x.begin(), x.end());   // (the hash map's order is the C++ library's)
             const size_t limit = 64 * (x.size() + 16) * (x.size() + 16);   // (fixed at the start)
 
             for (size_t guard = 0; !x.empty(); ++guard) {

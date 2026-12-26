@@ -18,6 +18,8 @@
 #include <memory>
 #include <vector>
 
+#include "v2m_math.h"
+
 namespace tn {
 namespace sg {
 
@@ -160,10 +162,10 @@ struct Curve {
                 return p + t * d;
 
             case CIRCLE:
-                return f.o + r * (std::cos(t) * f.x + std::sin(t) * f.y);
+                return f.o + r * (pm::cos(t) * f.x + pm::sin(t) * f.y);
 
             case ELLIPSE:
-                return f.o + (r * std::cos(t)) * f.x + (r2 * std::sin(t)) * f.y;
+                return f.o + (r * pm::cos(t)) * f.x + (r2 * pm::sin(t)) * f.y;
 
             case POLY: {
                 const int n = static_cast<int>(cp.size());
@@ -203,10 +205,10 @@ struct Curve {
                 return dot(q - p, d);
 
             case CIRCLE:
-                return std::atan2(dot(q - f.o, f.y), dot(q - f.o, f.x));
+                return pm::atan2(dot(q - f.o, f.y), dot(q - f.o, f.x));
 
             case ELLIPSE:
-                return std::atan2(dot(q - f.o, f.y) / r2, dot(q - f.o, f.x) / r);
+                return pm::atan2(dot(q - f.o, f.y) / r2, dot(q - f.o, f.x) / r);
 
             default:
                 break;
@@ -268,19 +270,19 @@ struct Surf {
                 return f.o + u * f.x + v * f.y;
 
             case CYL:
-                return f.o + r * (std::cos(u) * f.x + std::sin(u) * f.y) + v * f.z;
+                return f.o + r * (pm::cos(u) * f.x + pm::sin(u) * f.y) + v * f.z;
 
             case DISK:   // (u the angle, v the radius)
-                return f.o + v * (std::cos(u) * f.x + std::sin(u) * f.y);
+                return f.o + v * (pm::cos(u) * f.x + pm::sin(u) * f.y);
 
             case CONE:
-                return f.o + (r + v * std::tan(ang)) * (std::cos(u) * f.x + std::sin(u) * f.y) + v * f.z;
+                return f.o + (r + v * pm::tan(ang)) * (pm::cos(u) * f.x + pm::sin(u) * f.y) + v * f.z;
 
             case SPHERE:
-                return f.o + (r * std::cos(v)) * (std::cos(u) * f.x + std::sin(u) * f.y) + (r * std::sin(v)) * f.z;
+                return f.o + (r * pm::cos(v)) * (pm::cos(u) * f.x + pm::sin(u) * f.y) + (r * pm::sin(v)) * f.z;
 
             case TORUS:
-                return f.o + (R + r * std::cos(v)) * (std::cos(u) * f.x + std::sin(u) * f.y) + (r * std::sin(v)) * f.z;
+                return f.o + (R + r * pm::cos(v)) * (pm::cos(u) * f.x + pm::sin(u) * f.y) + (r * pm::sin(v)) * f.z;
 
             case BSPLINE: {
                 // (a closed direction: into its knot range by whole periods; else clamped)
@@ -317,7 +319,7 @@ struct Surf {
             case REVOL: {   // the curve's point at v, turned by u about the axis
                 const A3 q = c->eval(v) - axis_o;
                 const A3 a = axis_d;
-                const double cu = std::cos(u), s = std::sin(u);
+                const double cu = pm::cos(u), s = pm::sin(u);
                 return axis_o + (cu * q) + (s * cross(a, q)) + ((1 - cu) * dot(a, q)) * a;
             }
 
@@ -330,8 +332,8 @@ struct Surf {
     }
     // a singular (u-independent) point of the parameterisation at v
     bool singular_v(double& vs) const {
-        if (k == CONE && std::tan(ang) != 0) {
-            vs = -r / std::tan(ang);
+        if (k == CONE && pm::tan(ang) != 0) {
+            vs = -r / pm::tan(ang);
             return true;
         }
 
@@ -349,21 +351,21 @@ struct Surf {
                 return;
 
             case CYL:
-                u = std::atan2(Y, X);
+                u = pm::atan2(Y, X);
                 v = Z;
                 return;
 
             case DISK:
-                v = std::hypot(X, Y);
+                v = pm::hypot(X, Y);
                 sing = v <= stol;
-                u = std::atan2(Y, X);
+                u = pm::atan2(Y, X);
                 return;
 
             case CONE: {
                 v = Z;
-                const double rad = r + v * std::tan(ang);
+                const double rad = r + v * pm::tan(ang);
                 sing = std::fabs(rad) <= stol;
-                u = std::atan2(Y, X);
+                u = pm::atan2(Y, X);
 
                 if (rad < 0) {
                     u += kPi;   // (the far nappe)
@@ -373,25 +375,25 @@ struct Surf {
             }
 
             case SPHERE: {
-                const double rho = std::hypot(X, Y);
+                const double rho = pm::hypot(X, Y);
                 sing = rho <= stol;
-                u = std::atan2(Y, X);
-                v = std::atan2(Z, rho);
+                u = pm::atan2(Y, X);
+                v = pm::atan2(Z, rho);
                 return;
             }
 
             case TORUS: {
                 // (a spindle torus, minor > major: a point on its inner part, R + r cos v < 0,
                 // is at u + pi, from the tube's centre on the far side)
-                const double rho = std::hypot(X, Y);
-                const double d1 = std::hypot(rho - R, Z), d2 = std::hypot(rho + R, Z);
+                const double rho = pm::hypot(X, Y);
+                const double d1 = pm::hypot(rho - R, Z), d2 = pm::hypot(rho + R, Z);
 
                 if (r > R && std::fabs(d2 - r) < std::fabs(d1 - r)) {
-                    u = std::atan2(Y, X) + kPi;
-                    v = std::atan2(Z, -rho - R);
+                    u = pm::atan2(Y, X) + kPi;
+                    v = pm::atan2(Z, -rho - R);
                 } else {
-                    u = std::atan2(Y, X);
-                    v = std::atan2(Z, rho - R);
+                    u = pm::atan2(Y, X);
+                    v = pm::atan2(Z, rho - R);
                 }
 
                 return;
@@ -446,7 +448,7 @@ struct Surf {
                 const A3 cq = c->eval(v) - axis_o;
                 const A3 cr = cq - dot(cq, axis_d) * axis_d;
                 sing = rho <= stol || norm(cr) <= stol;
-                u = sing ? 0 : std::atan2(dot(cross(cr, rv), axis_d), dot(cr, rv));
+                u = sing ? 0 : pm::atan2(dot(cross(cr, rv), axis_d), dot(cr, rv));
                 return;
             }
 

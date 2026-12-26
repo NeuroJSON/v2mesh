@@ -32,6 +32,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include "v2m_math.h"
 #include "v2m_2d.h"
 #include "v2m_log.h"
 #include "v2m_modes.h"
@@ -466,7 +467,7 @@ py::dict trimesh(py::array img, bool want_faces, py::object affine, py::object p
 
         if (pixelsize.is_none()) {
             for (int c = 0; c < 2; ++c) {
-                ps[c] = std::hypot(im.affine[c], im.affine[3 + c]);
+                ps[c] = tn::pm::hypot(im.affine[c], im.affine[3 + c]);
             }
         }
     } else {

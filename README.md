@@ -77,8 +77,8 @@ same command runs on the CPU.
   than one element in ten thousand below 10° on brain models.
 - **Sizes where you want them.** A default size, per-tissue sizes, automatic
   refinement at curved and thin structures, or your own sizing field.
-- **Deterministic.** The same input gives the same mesh, run after run, for any
-  number of threads and on any of the GPUs tested (see
+- **Deterministic.** The same input gives the same mesh, byte for byte, on a GPU or
+  the CPU, with any number of threads and on any operating system (see
   [Reproducible meshes](#reproducible-meshes)).
 - **Three front ends, one engine.** A command-line program, a MATLAB/Octave
   function and a Python package, all calling the same code.
@@ -325,25 +325,21 @@ The options are the same in all three front ends: `--size` on the command line,
 
 ### Reproducible meshes
 
-The same version of v2mesh, input and options give the same mesh every time, as
-long as the nodes are relaxed on the same kind of device (a GPU, or the CPU) and
-the operating system is the same. These do not matter:
+The same version of v2mesh, input and options give the same mesh, byte for byte.
+These do not matter:
 
-- the number of threads (1 to 128 tried);
-- which GPU: NVIDIA, AMD and Intel cards gave the same mesh, byte for byte (and
-  an Apple one, but for the operating system, below);
-- which x86 CPU.
+- a GPU or the CPU (a `--gpu` run that falls back to the CPU too);
+- which GPU: NVIDIA, AMD, Intel and Apple ones were compared;
+- the number of threads;
+- the operating system and the processor (x86-64 and Apple's arm64 compared).
 
-These can change it slightly, for a mesh of similar quality:
+v2mesh computes its own `exp`, `log`, `sin`, .. from the operations that the IEEE
+754 standard defines to the last bit, keeps the compilers from fusing them, and
+adds and sorts in a fixed order. The command-line tests compare meshes of every
+mode with stored checksums (`tests/data/fingerprints.txt`), on Linux, macOS and
+Windows.
 
-- **A GPU or the CPU.** Their math functions round differently. With `--gpu`, a
-  GPU that is missing, busy or out of memory means a run on the CPU, and so the
-  CPU's mesh: look for `running on the CPU` in the log, or check
-  `info.usedgpu` in MATLAB, `info["used_gpu"]` in Python.
-- **The operating system.** Linux, Windows and macOS gave the same meshes for
-  simple phantoms, but not for a whole head, with or without a GPU: part of the
-  work before the relaxation is always on the CPU, with the system's math library.
-- **Another version of v2mesh.**
+Another version of v2mesh can give another mesh, of similar quality.
 
 The file's header lists the command's flags, so two files can differ there (with
 `-v`, say) and hold the same mesh.
