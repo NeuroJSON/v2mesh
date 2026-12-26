@@ -330,6 +330,7 @@ const
     'uniform int  uLog;'#10 +
     'uniform int  uLabel;'#10 +       { 1: a label map, a colour per label }
     'uniform vec3 uPal[24];'#10 +     { the labels' colours (label mod 24, as the mesh's) }
+    'uniform vec3 uScale;'#10 +       { the volume's size, mm }
     ''#10 +
     { The colour maps.  Jet first because it is what mcxcloud shows and what
       most published fluence figures use; viridis because jet's yellow band
@@ -388,6 +389,26 @@ const
     '    return v < uFloor ? 0.0 : v;'#10 +
     '}'#10 +
     ''#10 +
+    { The light on label L's surface at p, from the eye: the normal points away
+      from the label's voxels among the neighbours (two voxels each way, near
+      ones weighing more, so the voxel steps do not show as terraces). }
+    'float light(vec3 p, int L, vec3 dir)'#10 +
+    '{'#10 +
+    '    vec3 h = 1.0 / vec3(textureSize(uVolume, 0));'#10 +
+    '    vec3 n = vec3(0.0);'#10 +
+    '    for (int k = -2; k <= 2; k++)'#10 +
+    '        for (int j = -2; j <= 2; j++)'#10 +
+    '            for (int i = -2; i <= 2; i++) {'#10 +
+    '                vec3 o = vec3(i, j, k);'#10 +
+    '                if (int(sample1(p + o * h) + 0.5) == L)'#10 +
+    '                    n -= o * exp(-0.4 * dot(o, o));'#10 +
+    '            }'#10 +
+    '    n /= h * uScale;'#10 +         { (a gradient: per mm) }
+    '    float m = length(n);'#10 +
+    '    if (m < 1e-6) return 0.7;'#10 +   { (a lone voxel, a sheet: no side) }
+    '    return 0.25 + 0.75 * abs(dot(n / m, normalize(dir * uScale)));'#10 +
+    '}'#10 +
+    ''#10 +
     'void main()'#10 +
     '{'#10 +
     '    vec3 dir = normalize(vPos - uEye);'#10 +
@@ -412,16 +433,21 @@ const
     ''#10 +
     { A label map: every label at the same opacity, in its own colour -- not
       by its number, which made labels 1, 2, .. of 68 all but invisible.
-      Maximum intensity: the first label the ray meets, shaded by depth. }
+      Lit where the ray enters each label.  Maximum intensity: the first
+      label the ray meets, shaded by depth as well. }
     '    if (uLabel != 0) {'#10 +
     '        vec3 acc = vec3(0.0);'#10 +
     '        float alpha = 0.0;'#10 +
     '        float a = uStyle == 0 ? 1.0 : 1.0 - pow(1.0 - uOpacity, 512.0 / uSteps);'#10 +
+    '        int last = 0;'#10 +
+    '        float lit = 1.0;'#10 +
     '        for (int i = 0; i < 512; i++) {'#10 +
     '            if (t > tfar || alpha > 0.95) break;'#10 +
     '            int L = int(sample1(uEye + dir * t) + 0.5);'#10 +
+    '            if (L > 0 && L != last) lit = light(uEye + dir * t, L, dir);'#10 +
+    '            last = L;'#10 +
     '            if (L > 0) {'#10 +
-    '                float shade = uStyle == 0 ? 1.0 - 0.6 * (t - tnear) / max(tfar - tnear, 1e-6) : 1.0;'#10 +
+    '                float shade = uStyle == 0 ? lit * (1.0 - 0.6 * (t - tnear) / max(tfar - tnear, 1e-6)) : lit;'#10 +
     '                acc += (1.0 - alpha) * a * shade * uPal[L % 24];'#10 +
     '                alpha += (1.0 - alpha) * a;'#10 +
     '            }'#10 +

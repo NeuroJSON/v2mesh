@@ -21,6 +21,7 @@ from macOS's. The meshes also differ a little from 0.5.0's, with similar quality
 **Fixed**
 
 - `--inflate` gave a slightly different surface at every run.
+- v2m: label volumes are drawn with surface lighting; each label was one flat colour.
 - The GPU path works on AMD GPUs and on `pocl`. The kernels did not build there
   (`undefined hidden symbol`), and 0.5.0 ran on the CPU instead. The Radeon VII
   and RX 5700 XT tested give the same meshes as the NVIDIA cards, byte for byte.
