@@ -167,6 +167,20 @@ void ClCtx::init(int device_index) {
         throw std::runtime_error("no OpenCL device found");
     }
 
+    // Apple's own GPUs: the relaxation can hang there for good (seen on an M2 Pro),
+    // so the caller goes to the CPU instead, unless asked to try
+    char vendor[128] = { 0 };
+    clGetDeviceInfo(chosenDev, CL_DEVICE_VENDOR, sizeof(vendor) - 1, vendor, nullptr);
+
+    if (std::string(vendor).find("Apple") != std::string::npos && !std::getenv("V2M_APPLE_GPU")) {
+        cl_device_type dtype = 0;
+        clGetDeviceInfo(chosenDev, CL_DEVICE_TYPE, sizeof(dtype), &dtype, nullptr);
+
+        if (dtype & CL_DEVICE_TYPE_GPU) {
+            throw std::runtime_error("Apple GPUs are not supported yet; V2M_APPLE_GPU=1 tries, and may hang");
+        }
+    }
+
     m_platform = chosenPlat;
     m_device = chosenDev;
 
