@@ -167,26 +167,16 @@ void ClCtx::init(int device_index) {
         throw std::runtime_error("no OpenCL device found");
     }
 
-    // Apple's own GPUs: the relaxation can hang there for good (seen on an M2 Pro),
-    // so the caller goes to the CPU instead, unless asked to try
-    char vendor[128] = { 0 };
-    clGetDeviceInfo(chosenDev, CL_DEVICE_VENDOR, sizeof(vendor) - 1, vendor, nullptr);
-
-    if (std::string(vendor).find("Apple") != std::string::npos && !std::getenv("V2M_APPLE_GPU")) {
-        cl_device_type dtype = 0;
-        clGetDeviceInfo(chosenDev, CL_DEVICE_TYPE, sizeof(dtype), &dtype, nullptr);
-
-        if (dtype & CL_DEVICE_TYPE_GPU) {
-            throw std::runtime_error("Apple GPUs are not supported yet; V2M_APPLE_GPU=1 tries, and may hang");
-        }
-    }
-
     m_platform = chosenPlat;
     m_device = chosenDev;
 
     char dname[256] = { 0 };
     clGetDeviceInfo(m_device, CL_DEVICE_NAME, sizeof(dname) - 1, dname, nullptr);
     m_deviceName = dname;
+
+    char vendor[128] = { 0 };
+    clGetDeviceInfo(m_device, CL_DEVICE_VENDOR, sizeof(vendor) - 1, vendor, nullptr);
+    m_apple = std::string(vendor).find("Apple") != std::string::npos;
 
     cl_int err = CL_SUCCESS;
     m_context = clCreateContext(nullptr, 1, &m_device, nullptr, nullptr, &err);
@@ -276,6 +266,28 @@ void ClCtx::write(cl_mem buf, const void* host, std::size_t bytes) {
 void ClCtx::read(cl_mem buf, void* host, std::size_t bytes) {
     cl_check(clEnqueueReadBuffer(m_queue, buf, CL_TRUE, 0, bytes, host, 0, nullptr, nullptr),
              "clEnqueueReadBuffer");
+}
+
+void ClCtx::zero(cl_mem buf, std::size_t bytes) {
+    if (m_apple) {
+        const std::vector<char> z(bytes, 0);
+        write(buf, z.data(), bytes);
+        return;
+    }
+
+    const cl_int v = 0;
+    cl_check(clEnqueueFillBuffer(m_queue, buf, &v, sizeof(v), 0, bytes, 0, nullptr, nullptr), "clEnqueueFillBuffer");
+}
+
+void ClCtx::copy(cl_mem src, cl_mem dst, std::size_t bytes) {
+    if (m_apple) {
+        std::vector<char> h(bytes);
+        read(src, h.data(), bytes);
+        write(dst, h.data(), bytes);
+        return;
+    }
+
+    cl_check(clEnqueueCopyBuffer(m_queue, src, dst, 0, 0, bytes, 0, nullptr, nullptr), "clEnqueueCopyBuffer");
 }
 
 void ClCtx::finish() {

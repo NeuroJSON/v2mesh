@@ -211,8 +211,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
     const size_t ngrp = (static_cast<size_t>(n) + 127) / 128;
     cl_mem dV = ctx.alloc(fire ? static_cast<size_t>(n) * 12 : 16), dPw = ctx.alloc(fire ? static_cast<size_t>(n) * 4 : 16),
            dPsum = ctx.alloc(fire ? ngrp * 4 : 16);
-    const float fzero = 0.0f;
-    cl_check(clEnqueueFillBuffer(q, dV, &fzero, 4, 0, fire ? static_cast<size_t>(n) * 12 : 16, 0, nullptr, nullptr), "fill");
+    ctx.zero(dV, fire ? static_cast<size_t>(n) * 12 : 16);
     FireCtl fc(prm);
     std::vector<float> psum(fire ? ngrp : 0);
     // scan scratch: block sums per level
@@ -249,7 +248,6 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
     auto dims = [&](Kern& K) -> Kern& {
         return K.a(nx).a(ny).a(nz).a(nbx).a(nby).a(nbz).a(vx).a(vy).a(vz);
     };
-    const int zero = 0;
 
     const bool prof = std::getenv("V2M_CL_PROFILE") != nullptr;
     double pk[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };   // sort, neighbours, -, move, stats, read
@@ -262,19 +260,17 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
     };
     auto rebuild = [&]() {
         clk::time_point t0 = clk::now();
-        cl_check(clEnqueueFillBuffer(q, dBin, &zero, 4, 0, (static_cast<size_t>(nkeys) + 1) * 4, 0, nullptr, nullptr),
-                 "fill");
+        ctx.zero(dBin, (static_cast<size_t>(nkeys) + 1) * 4);
         dims(kKeys.a(H)).a(dH).a(dP).a(n).a(t).a(skin).a(dKey).a(dBin).a(dHn).run(q, n);
         scan(dBin, dStart, nkeys + 1, 0);
-        cl_check(clEnqueueCopyBuffer(q, dStart, dCur, 0, 0, (static_cast<size_t>(nkeys) + 1) * 4, 0, nullptr, nullptr),
-                 "copy");
+        ctx.copy(dStart, dCur, (static_cast<size_t>(nkeys) + 1) * 4);
         kScat.a(dKey).a(n).a(dCur).a(dSorted).run(q, n);
         clk::time_point tq = t0;
         tick(0, tq);
         kGather.a(dSorted).a(dP).a(dHn).a(n).a(dPs).run(q, n);
         kNbr.a(H).a(dHn).a(dP).a(dNl).a(dTyp).a(dStart).a(dSorted).a(dPs).a(t).a(skin).a(n).a(dNbr).a(dNnb).run(q, n, 64);
         tick(1, tq);
-        cl_check(clEnqueueCopyBuffer(q, dP, dP0, 0, 0, static_cast<size_t>(n) * 12, 0, nullptr, nullptr), "copy");
+        ctx.copy(dP, dP0, static_cast<size_t>(n) * 12);
         ctx.finish();
         ++st.rebuilds;
         st.ms_hash += since(t0);
@@ -357,7 +353,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
             .a(n).a(dP).a(dNl).a(dTyp).a(dPart).a(dMv).a(dHn).a(dOrd).a(fire).a(dV).a(fc.dt).a(fc.alpha).a(dPw)
             .run(q, n, move_ls);
         tick(3, tp);
-        cl_check(clEnqueueFillBuffer(q, dStats, &zero, 4, 0, 34 * 4, 0, nullptr, nullptr), "fill");
+        ctx.zero(dStats, 34 * 4);
         kStats.a(H).a(dHn).a(dP).a(dP0).a(dMv).a(dNl).a(dTyp).a(dStart).a(dSorted).a(dPs).a(t).a(skin).a(n).a(dNbr)
             .a(dNnb).a(dStats).a(fire).a(dPw).a(dPsum).run(q, n, 128);
         tick(4, tp);
@@ -372,8 +368,7 @@ void relax_cl(const Grid& g, const RelaxParams& prm, Nodes& nd, RelaxStats& st, 
             }
 
             if (fc.update(pt)) {
-                cl_check(clEnqueueFillBuffer(q, dV, &fzero, 4, 0, static_cast<size_t>(n) * 12, 0, nullptr, nullptr),
-                         "fill");
+                ctx.zero(dV, static_cast<size_t>(n) * 12);
             }
         }
         tick(5, tp);

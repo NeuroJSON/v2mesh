@@ -64,6 +64,12 @@ class ClCtx {
     cl_mem     alloc(std::size_t bytes, cl_mem_flags flags = CL_MEM_READ_WRITE);
     void       write(cl_mem buf, const void* host, std::size_t bytes);
     void       read(cl_mem buf, void* host, std::size_t bytes);
+    // zero the first `bytes` (a multiple of 4) of buf; copy src's to dst. Apple's GPU
+    // driver (M2 Pro, macOS 14.5) does not keep clEnqueueFillBuffer / CopyBuffer in
+    // order with the kernels round them (garbage, a k_neighbors that never ends), so
+    // there both go through blocking reads and writes
+    void       zero(cl_mem buf, std::size_t bytes);
+    void       copy(cl_mem src, cl_mem dst, std::size_t bytes);
     void       finish();
 
     cl_context        context() const {
@@ -85,6 +91,7 @@ class ClCtx {
     cl_context       m_context  = nullptr;
     cl_command_queue m_queue    = nullptr;
     std::string      m_deviceName;
+    bool             m_apple    = false;
 };
 
 // The process-wide context (created on first use, on `device_index`): the relax and

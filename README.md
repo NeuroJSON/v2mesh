@@ -69,7 +69,7 @@ same command runs on the CPU.
 - **Any number of tissues.** Two, six, seventeen — the 18-class siamize brain
   segmentation meshes with its deep grey nuclei as separate regions.
 - **Fast on a GPU, correct without one.** The relaxation and the Delaunay
-  tetrahedrization run as OpenCL kernels, on NVIDIA, AMD and Intel GPUs. The device
+  tetrahedrization run as OpenCL kernels, on NVIDIA, AMD, Intel and Apple GPUs. The device
   Delaunay is exact: it builds the same tetrahedra as the CPU code from the
   same nodes. The CPU path is always there.
 - **Good elements.** Graded sizes, a radius-edge bound (`-q`, as in TetGen),
@@ -180,7 +180,7 @@ make test            # ... and all of their tests
 | AMD GPUs (ROCm / AMD APP driver) | tested from 0.6.0: Radeon VII, RX 5700 XT. In 0.5.0 the kernels did not build on AMD, and it ran on the CPU |
 | CPU through `pocl` | works from 0.6.0; v2mesh's own CPU code is usually the better choice |
 | Intel Arc | tested from 0.6.0: A770. It has no double precision, so only the relaxation runs on it, and the rest on the CPU (see below) |
-| Apple GPUs | not used: the relaxation hung on an M2 Pro, so v2mesh runs on the CPU there. `V2M_APPLE_GPU=1` tries the GPU anyway, and may hang |
+| Apple GPUs | tested from 0.6.0: M2 Pro (macOS 14.5). No double precision: the relaxation runs on it, the rest on the CPU. With 0.5.0, do not use `--gpu` there: it may hang |
 
 `--gpu` takes the first GPU with double precision. `--gpu N` counts every
 OpenCL device from 0, in the order `clinfo -l` lists them, CPU devices such as
@@ -330,7 +330,8 @@ long as the nodes are relaxed on the same kind of device (a GPU, or the CPU) and
 the operating system is the same. These do not matter:
 
 - the number of threads (1 to 128 tried);
-- which GPU: NVIDIA, AMD and Intel cards gave the same mesh, byte for byte;
+- which GPU: NVIDIA, AMD and Intel cards gave the same mesh, byte for byte (and
+  an Apple one, but for the operating system, below);
 - which x86 CPU.
 
 These can change it slightly, for a mesh of similar quality:
@@ -674,6 +675,7 @@ once, where the driver caches them):
 | Intel Arc A770 | Threadripper 3990X | 18.7 s |
 | AMD Radeon VII | Threadripper 3990X | 26.3 s |
 | AMD RX 5700 XT | Threadripper 3990X | 26.4 s |
+| Apple M2 Pro | M2 Pro (10 cores) | 27.3 s (34.7 s without the GPU) |
 | none (CPU only) | Threadripper 3990X | 21 – 28 s |
 
 A faster GPU helps less than these cards' speeds suggest: on the newer ones most
