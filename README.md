@@ -694,7 +694,8 @@ CI builds and tests the program on Linux, macOS and Windows, the Python module
 and its wheels, and the Octave and MATLAB MEX, on every push.
 
 A few environment variables help when looking inside: `V2M_GDEL=0` keeps the
-Delaunay on the CPU, `V2M_TESS_TIMING=1` times the tessellation steps,
+Delaunay on the CPU, `V2M_GDEL_FLOAT=0` runs its GPU sign tests in double only
+(default: in single precision first, and in double when that is not certain; same mesh), `V2M_TESS_TIMING=1` times the tessellation steps,
 `V2M_TPM_TIMING=1` the probability-map reading and labelling,
 `V2M_GDEL_PROFILE=1` the GPU Delaunay's kernels, `V2M_MCL_PROFILE=1` the GPU mesh passes, `V2M_CL_PROFILE=1` the
 relaxation's, `V2M_LOCAL_MOVES=0` rebuilds the Delaunay after every repair round

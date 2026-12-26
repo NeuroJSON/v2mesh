@@ -92,4 +92,55 @@ inline int v2m_isp_f(const double* pa, const double* pb, const double* pc, const
     return 0;
 }
 
+// The same two signs in SINGLE precision, for coordinates that are exact floats:
+// +1 / -1 is certified, 0 = undecided (the caller then runs the double filter).
+// The bounds are Shewchuk's static ones, (7 + 56 u) u and (16 + 224 u) u times the
+// permanent with u = 2^-24, rounded up to cover the evaluation of the bound itself.
+// (The max^5 bound of the double filter is too loose here: on flat faces it left
+// 1 in-sphere test in 6 undecided, the permanent 1 in 5000.) A bound so small that
+// an underflow could matter, or an overflow (inf / nan), is undecided.
+inline int v2m_o3d_s(const float* p, const float* q, const float* r, const float* s) {
+    const float ax = q[0] - p[0], bx = r[0] - p[0], cx = s[0] - p[0];
+    const float ay = q[1] - p[1], by = r[1] - p[1], cy = s[1] - p[1];
+    const float az = q[2] - p[2], bz = r[2] - p[2], cz = s[2] - p[2];
+    const float t1 = bx * cy * az, t2 = cx * by * az, t3 = cx * ay * bz;
+    const float t4 = ax * cy * bz, t5 = ax * by * cz, t6 = bx * ay * cz;
+    const float det = (t1 - t2) + (t3 - t4) + (t5 - t6);
+    const float eb = 4.18e-7f * (fabs(t1) + fabs(t2) + fabs(t3) + fabs(t4) + fabs(t5) + fabs(t6));
+
+    if (!(eb > 1e-25f)) {
+        return 0;
+    }
+
+    return (det > eb) - (-det > eb);
+}
+
+inline int v2m_isp_s(const float* pa, const float* pb, const float* pc, const float* pd, const float* pe) {
+    const float aex = pa[0] - pe[0], aey = pa[1] - pe[1], aez = pa[2] - pe[2];
+    const float bex = pb[0] - pe[0], bey = pb[1] - pe[1], bez = pb[2] - pe[2];
+    const float cex = pc[0] - pe[0], cey = pc[1] - pe[1], cez = pc[2] - pe[2];
+    const float dex = pd[0] - pe[0], dey = pd[1] - pe[1], dez = pd[2] - pe[2];
+    const float ab1 = aex * bey, ab2 = bex * aey, bc1 = bex * cey, bc2 = cex * bey;
+    const float cd1 = cex * dey, cd2 = dex * cey, da1 = dex * aey, da2 = aex * dey;
+    const float ac1 = aex * cey, ac2 = cex * aey, bd1 = bex * dey, bd2 = dex * bey;
+    const float ab = ab1 - ab2, bc = bc1 - bc2, cd = cd1 - cd2;
+    const float da = da1 - da2, ac = ac1 - ac2, bd = bd1 - bd2;
+    const float abc = (aez * bc + cez * ab) - bez * ac, bcd = (bez * cd + dez * bc) - cez * bd;
+    const float cda = (cez * da + aez * cd) + dez * ac, dab = (dez * ab + bez * da) + aez * bd;
+    const float al = aex * aex + aey * aey + aez * aez, bl = bex * bex + bey * bey + bez * bez;
+    const float cl = cex * cex + cey * cey + cez * cez, dl = dex * dex + dey * dey + dez * dez;
+    const float det = (cl * dab - dl * abc) + (al * bcd - bl * cda);
+    const float za = fabs(aez), zb = fabs(bez), zc = fabs(cez), zd = fabs(dez);
+    const float pab = fabs(ab1) + fabs(ab2), pbc = fabs(bc1) + fabs(bc2), pcd = fabs(cd1) + fabs(cd2);
+    const float pda = fabs(da1) + fabs(da2), pac = fabs(ac1) + fabs(ac2), pbd = fabs(bd1) + fabs(bd2);
+    const float eb = 9.6e-7f * ((pcd * zb + pbd * zc + pbc * zd) * al + (pda * zc + pac * zd + pcd * za) * bl +
+                                (pab * zd + pbd * za + pda * zb) * cl + (pbc * za + pac * zb + pab * zc) * dl);
+
+    if (!(eb > 1e-20f)) {
+        return 0;
+    }
+
+    return (det > eb) - (-det > eb);
+}
+
 #endif  // V2M_DEL_BODY_CL

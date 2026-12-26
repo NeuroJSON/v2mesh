@@ -50,14 +50,41 @@ inline uint prio_of(uint p) {
     return 1u + ((p * 2654435761u) & 0x7FFFFFFFu);
 }
 
-inline void ld(__global const double* X, uint v, double* o) {
+// V2M_DEL_FLOAT (v2m_gdel.cpp): the coordinates are exact floats; every sign is
+// tried in single precision first, and in double only when that cannot certify it
+#if V2M_DEL_FLOAT
+#define XT float
+
+inline void lf(__global const float* X, uint v, float* o) {
+    o[0] = X[3 * (size_t)v];
+    o[1] = X[3 * (size_t)v + 1];
+    o[2] = X[3 * (size_t)v + 2];
+}
+#else
+#define XT double
+#endif
+
+inline void ld(__global const XT* X, uint v, double* o) {
     o[0] = X[3 * (size_t)v];
     o[1] = X[3 * (size_t)v + 1];
     o[2] = X[3 * (size_t)v + 2];
 }
 
 // Diazzi's vOrient3D(a, b, c, d) = -orient3D(a, b, c, d); 0 = uncertain
-inline int vo3d(__global const double* X, uint a, uint b, uint c, uint d) {
+inline int vo3d(__global const XT* X, uint a, uint b, uint c, uint d) {
+#if V2M_DEL_FLOAT
+    float fa[3], fb[3], fc[3], fd[3];
+    lf(X, a, fa);
+    lf(X, b, fb);
+    lf(X, c, fc);
+    lf(X, d, fd);
+    const int s = v2m_o3d_s(fa, fb, fc, fd);
+
+    if (s) {
+        return -s;
+    }
+
+#endif
     double pa[3], pb[3], pc[3], pd[3];
     ld(X, a, pa);
     ld(X, b, pb);
@@ -69,7 +96,7 @@ inline int vo3d(__global const double* X, uint a, uint b, uint c, uint d) {
 // Diazzi's vertexInTetSphere(t, p): > 0 in conflict, < 0 not, 0 = uncertain.
 // (A certified sign never needs the symbolic perturbation: that is only for an
 // exact zero, which the filter cannot distinguish from "close" -> deferred.)
-inline int in_sphere(__global const double* X, __global const uint* node, __global const uint* neigh, uint t,
+inline int in_sphere(__global const XT* X, __global const uint* node, __global const uint* neigh, uint t,
                      uint p) {
     const uint a = node[4 * t], b = node[4 * t + 1], c = node[4 * t + 2], d = node[4 * t + 3];
 
@@ -77,6 +104,20 @@ inline int in_sphere(__global const double* X, __global const uint* node, __glob
         return vo3d(X, a, b, c, p);   // an exact 0 would need the real neighbour's sphere: deferred
     }
 
+#if V2M_DEL_FLOAT
+    float fa[3], fb[3], fc[3], fd[3], fe[3];
+    lf(X, a, fa);
+    lf(X, b, fb);
+    lf(X, c, fc);
+    lf(X, d, fd);
+    lf(X, p, fe);
+    const int s = v2m_isp_s(fa, fb, fc, fd, fe);
+
+    if (s) {
+        return -s;
+    }
+
+#endif
     double pa[3], pb[3], pc[3], pd[3], pe[3];
     ld(X, a, pa);
     ld(X, b, pb);
@@ -86,7 +127,7 @@ inline int in_sphere(__global const double* X, __global const uint* node, __glob
     return -v2m_isp_f(pa, pb, pc, pd, pe);
 }
 
-__kernel void d_locate(__global const double* X, __global const uint* node, __global const uint* neigh,
+__kernel void d_locate(__global const XT* X, __global const uint* node, __global const uint* neigh,
                        __global uint* loc, __global const uchar* state, __global uint* pick, __global uint* stats,
                        uint n) {
     const uint p = get_global_id(0);
@@ -241,7 +282,7 @@ inline bool in_list(__global const uint* L, uint m, uint t) {
 // OUTSIDE tet across each boundary face, as Diazzi's cavityCorners); cnt[2ci] = #tets,
 // cnt[2ci+1] = #faces. No claims here: the lists are computed once per round
 // against the unchanged mesh, then several selection passes run on them.
-__kernel void d_cavity(__global const double* X, __global const uint* node, __global const uint* neigh,
+__kernel void d_cavity(__global const XT* X, __global const uint* node, __global const uint* neigh,
                        __global const uint* loc, __global uchar* state, __global uchar* ovf, __global const uint* cand,
                        __global uint* cavT, __global uint* cavB, __global uint* cnt, __global uchar* cst,
                        __global uint* stats, uint maxcand) {

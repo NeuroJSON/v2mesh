@@ -107,13 +107,14 @@ struct Prog {
     Kern locate, pick, unpick, cavity, claim, check, fix, clear, commit, reset;
 };
 
-// built once per process on the shared context
-Prog& program(ClCtx& ctx) {
-    static Prog P;
+// built once per process on the shared context (each: single precision first, or double only)
+Prog& program(ClCtx& ctx, bool flt) {
+    static Prog both[2];
+    Prog& P = both[flt ? 1 : 0];
 
     if (!P.prog) {
         const std::string src = cl_file("v2m_del_body.cl", v2m_del_body_cl) + cl_file("v2m_del_kernels.cl", v2m_del_kernels_cl);
-        P.prog = ctx.build("#pragma OPENCL EXTENSION cl_khr_fp64 : enable\n#pragma OPENCL FP_CONTRACT OFF\n" + src,
+        P.prog = ctx.build(std::string("#define V2M_DEL_FLOAT ") + (flt ? "1" : "0") + "\n#pragma OPENCL EXTENSION cl_khr_fp64 : enable\n#pragma OPENCL FP_CONTRACT OFF\n" + src,
                            std::string("-cl-std=CL1.2") + (std::getenv("V2M_GDEL_OPTS") ? std::string(" ") + std::getenv("V2M_GDEL_OPTS") : ""));
         cl_int e;
         auto mk = [&](const char* name) {
@@ -167,10 +168,30 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
     clk::time_point t0 = clk::now();
     ClCtx* pctx;
     Prog* pp;
+    // coordinates that are exact floats (the relaxation's are) go to the device as
+    // floats: nearly every sign is certified in single precision, much faster on most
+    // GPUs, and the rest in double -- the same mesh. V2M_GDEL_FLOAT=0: double only
+    const char* ef = std::getenv("V2M_GDEL_FLOAT");
+    bool flt = !ef || std::atoi(ef) != 0;
+    std::vector<float> Xf;
+
+    if (flt) {
+        const int64_t m = static_cast<int64_t>(n) * 3;
+        int64_t inexact = 0;
+        Xf.resize(static_cast<size_t>(m));
+        #pragma omp parallel for schedule(static) reduction(+:inexact)
+
+        for (int64_t i = 0; i < m; ++i) {
+            Xf[i] = static_cast<float>(X[i]);
+            inexact += static_cast<double>(Xf[i]) != X[i];
+        }
+
+        flt = inexact == 0;
+    }
 
     try {
         pctx = &cl_shared_ctx(device);
-        pp = &program(*pctx);
+        pp = &program(*pctx, flt);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[gdel] device Delaunay unavailable (%s): CPU\n", e.what());
         return false;
@@ -260,7 +281,8 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
     // any OpenCL failure on the way (the device out of memory, a lost context...):
     // release what was allocated and let the caller run the exact CPU Delaunay
     try {
-        dX = ctx.alloc(static_cast<size_t>(n) * 3 * sizeof(double));
+        const size_t xbytes = static_cast<size_t>(n) * 3 * (flt ? sizeof(float) : sizeof(double));
+        dX = ctx.alloc(xbytes);
         dNode = ctx.alloc(cap * 16);
         dNeigh = ctx.alloc(cap * 16);
         dOwner = ctx.alloc(cap * 4);
@@ -277,7 +299,7 @@ bool gdel_tetrahedrize(const double* X, uint32_t n, ::TetMesh& tm, GdelStats& st
         dCst = ctx.alloc(maxcand);
         dStats = ctx.alloc(8 * 4);
 
-        ctx.write(dX, X, static_cast<size_t>(n) * 3 * sizeof(double));
+        ctx.write(dX, flt ? static_cast<const void*>(Xf.data()) : static_cast<const void*>(X), xbytes);
         ctx.write(dNode, tm.tet_node.data(), static_cast<size_t>(nt_init) * 16);
         ctx.write(dNeigh, neigh32.data(), static_cast<size_t>(nt_init) * 16);
         ctx.write(dState, state.data(), n);
