@@ -183,8 +183,11 @@ void ClCtx::init(int device_index) {
 }
 
 cl_program ClCtx::build(const std::string& source, const std::string& options) {
-    const char* src = source.c_str();
-    size_t len = source.size();
+    // OpenCL C follows C99: a plain "inline" function has no definition to link to when
+    // the compiler does not inline it (AMD: "undefined hidden symbol"); static has one
+    const std::string text = "#define inline static inline\n" + source;
+    const char* src = text.c_str();
+    size_t len = text.size();
     cl_int err = CL_SUCCESS;
     cl_program prog = clCreateProgramWithSource(m_context, 1, &src, &len, &err);
     cl_check(err, "clCreateProgramWithSource");
