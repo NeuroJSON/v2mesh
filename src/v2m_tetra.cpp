@@ -465,6 +465,84 @@ static bool dt_move_vertex(::TetMesh& T, uint32_t v, const double* np) {
     return true;
 }
 
+// insertExistingVertex's own walk from the tet t (its first corner) to the one that
+// holds v, reading the mesh only. True: v is strictly inside it, so a walk from
+// anywhere ends there (false: on a face, or outside the hull)
+static bool walk_to_vertex(const ::TetMesh& T, uint32_t v, uint64_t& t) {
+    if (T.tet_node[t + 3] == INFINITE_VERTEX) {
+        t = T.tet_neigh[t + 3] & ~static_cast<uint64_t>(3);
+    }
+
+    for (uint64_t i = 0, f0 = 4; i != 4;) {
+        const uint32_t* q = &T.tet_node[t];
+
+        if (q[3] == INFINITE_VERTEX) {
+            return false;
+        }
+
+        bool inside = true;
+
+        for (i = 0; i < 4; ++i) {
+            if (i == f0) {   // (just crossed: v is strictly on this side)
+                continue;
+            }
+
+            const int o = T.vOrient3D(q[::TetMesh::tetON1(i)], q[::TetMesh::tetON2(i)], q[::TetMesh::tetON3(i)], v);
+
+            if (o < 0) {
+                const uint64_t c = T.tet_neigh[t + i];
+                t = c & ~static_cast<uint64_t>(3);
+                f0 = c & 3;
+                break;
+            }
+
+            inside = inside && o > 0;
+        }
+
+        if (i == 4) {
+            return inside;
+        }
+    }
+
+    return false;
+}
+
+// Insert the vertices v0 .. n - 1 (pushed, isolated) into T, in order. Most of an
+// insertion is the walk to its tet, from the previous one's: all the walks are done
+// first, in parallel, in the mesh as it is. An insertion reuses the slots of the
+// tets it removes, so the tet found is still at, or a few steps from, the vertex
+// when its turn comes. A vertex on a face has two tets to start from, and the slots
+// of the new ones depend on which: it walks from the previous one as before, so
+// the mesh is the same, slot by slot, as without the walks ahead.
+static void insert_vertices(::TetMesh& T, uint32_t v0, uint32_t n) {
+    const int64_t blk = 128, m = static_cast<int64_t>(n) - v0, nblk = (m + blk - 1) / blk;
+    std::vector<uint64_t> at(static_cast<size_t>(m), 0);
+    #pragma omp parallel for schedule(monotonic: dynamic, 1) if (nblk > 1)
+
+    for (int64_t b = 0; b < nblk; ++b) {
+        uint64_t t = 0;
+
+        for (int64_t k = b * blk; k < std::min(m, (b + 1) * blk); ++k) {
+            walk_to_vertex(T, v0 + static_cast<uint32_t>(k), t);
+            at[static_cast<size_t>(k)] = t;
+        }
+    }
+
+    uint64_t ct = 0;
+
+    for (uint32_t v = v0; v < n; ++v) {
+        uint64_t t = at[v - v0];
+
+        if (!T.isToDelete(t) && walk_to_vertex(T, v, t)) {
+            ct = t;
+        }
+
+        T.insertExistingVertex(v, ct);
+    }
+
+    T.removeDelTets();
+}
+
 // last round's edge tests: every kept edge (sorted), whether it passed through
 // label 0, and the node positions then. The test depends on the two endpoints'
 // positions alone, so an edge whose endpoints are bit-for-bit where they were
@@ -650,14 +728,13 @@ static void tessellate_once(const Grid& g, const Nodes& nd, bool voxel_mode, Tet
         canonicalize_tets(*live);   // same mesh from either path, in every build, run to run
         st.canonical = true;
     } else if (live->numVertices() < static_cast<uint32_t>(n)) {
-        uint64_t ct = 0;
+        const uint32_t v0 = live->numVertices();
 
-        for (uint32_t v = live->numVertices(); v < static_cast<uint32_t>(n); ++v) {
+        for (uint32_t v = v0; v < static_cast<uint32_t>(n); ++v) {
             live->pushVertex(new explicitPoint(X[3 * v], X[3 * v + 1], X[3 * v + 2]));
-            live->insertExistingVertex(v, ct);
         }
 
-        live->removeDelTets();
+        insert_vertices(*live, v0, static_cast<uint32_t>(n));
     }
 
     if (nlocal > 0 || first_new >= 0) {   // (moved / inserted in place: the insertion order)
