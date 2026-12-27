@@ -852,12 +852,17 @@ texts.
 
 ## Credits and links
 
-- Developed with assistance from the AI coding assistant
-  [Claude](https://claude.ai) (Anthropic).
-- v2mesh re-develops a moving-particle (truss) mesher presented at SPIE in 2006,
-  and the multi-label GPU version of **Ryan Walton's MS thesis**, on the
-  force-equilibrium method of **DistMesh** (P.-O. Persson and G. Strang, *SIAM
-  Review* 46(2), 2004).
+- The moving-particle (truss) mesher that v2mesh re-develops:
+  Q. Fang, D. Boas, G. Boverman, Q. Zhang, T. Kauffman, "Nonlinear image
+  reconstruction algorithm for diffuse optical tomography using iterative block
+  solver and automatic mesh generation from tomosynthesis images", *Proc. SPIE*
+  6081, 60810O (2006), [doi:10.1117/12.662689](https://doi.org/10.1117/12.662689).
+- Its multi-label GPU version: R. Walton, "[GPU Accelerated Force-Equilibrium Mesh Generation for Multi-Label
+  Domains](https://repository.library.northeastern.edu/files/neu:ms425x192)", MS
+  thesis, Northeastern University (2026),
+  [doi:10.17760/D20859598](https://doi.org/10.17760/D20859598).
+- Both build on the force-equilibrium method of **DistMesh** (P.-O. Persson and G.
+  Strang, *SIAM Review* 46(2), 2004).
 - The exact Delaunay is by **L. Diazzi, D. Panozzo, A. Vaxman and M. Attene**,
   "Constrained Delaunay Tetrahedrization: A Robust and Practical Approach",
   *ACM Trans. Graph.* 42(6), 2023, on **M. Attene**'s indirect predicates.

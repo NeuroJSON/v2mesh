@@ -56,8 +56,15 @@ notices and license texts must travel with it (source and binaries).
 
 - DistMesh: P.-O. Persson, G. Strang, "A simple mesh generator in MATLAB",
   *SIAM Review* 46(2), 329-345 (2004).
-- The moving-particle (truss) mesher this re-develops: Q. Fang, SPIE 2006; R.
-  Walton, MS thesis (2026).
+- The moving-particle (truss) mesher this re-develops:
+  Q. Fang, D. Boas, G. Boverman, Q. Zhang, T. Kauffman, "Nonlinear image
+  reconstruction algorithm for diffuse optical tomography using iterative block
+  solver and automatic mesh generation from tomosynthesis images", *Proc. SPIE*
+  6081, 60810O (2006), [doi:10.1117/12.662689](https://doi.org/10.1117/12.662689).
+- Its multi-label GPU version: R. Walton, "[GPU Accelerated Force-Equilibrium Mesh Generation for Multi-Label
+  Domains](https://repository.library.northeastern.edu/files/neu:ms425x192)", MS
+  thesis, Northeastern University (2026),
+  [doi:10.17760/D20859598](https://doi.org/10.17760/D20859598).
 - Constrained Delaunay tetrahedrization: L. Diazzi, D. Panozzo, A. Vaxman, M.
   Attene, "Constrained Delaunay Tetrahedrization: A Robust and Practical Approach",
   *ACM Trans. Graph.* 42(6) (SIGGRAPH Asia 2023).

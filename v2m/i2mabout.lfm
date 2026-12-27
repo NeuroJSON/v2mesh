@@ -107,7 +107,6 @@ object I2MAboutForm: TI2MAboutForm
       '- The exact Delaunay of L. Diazzi, D. Panozzo, A. Vaxman and M. Attene, "Constrained Delaunay Tetrahedrization: A Robust and Practical Approach", ACM Trans. Graph. 42(6), 2023, on M. Attene''s indirect predicates'
       '- The tissue models and probability-map workflow of brain2mesh (A. P. Tran, S. Yan, Q. Fang, Neurophotonics 7(1), 015008, 2020) and iso2mesh'
       '- The shape constructs of MCX (Monte Carlo eXtreme) and JMesh (NeuroJSON)'
-      '- Developed with the assistance of the AI coding assistant Claude (Anthropic)'
     )
   end
   object FootPanel: TPanel
