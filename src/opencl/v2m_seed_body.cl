@@ -2,6 +2,14 @@
 //
 // v2mesh -- Copyright (C) 2026  Qianqian Fang <q.fang at neu.edu>
 //
+// The moving-particle (truss) mesher re-developed here, and its multi-label GPU version:
+//   Q. Fang, D. Boas, G. Boverman, Q. Zhang, T. Kauffman, "Nonlinear image
+//   reconstruction algorithm for diffuse optical tomography using iterative block
+//   solver and automatic mesh generation from tomosynthesis images", Proc. SPIE
+//   6081, 60810O (2006), doi:10.1117/12.662689
+//   R. Walton, "GPU Accelerated Force-Equilibrium Mesh Generation for Multi-Label
+//   Domains", MS thesis, Northeastern University (2026), doi:10.17760/D20859598
+//
 // v2m_seed_body.cl -- stage 3 (graded hex seeding) and the point queries shared
 // with the particle stages: the label at a point, the interface function
 // psi_ab = phi_a - phi_b and its gradient, and projection onto one interface or

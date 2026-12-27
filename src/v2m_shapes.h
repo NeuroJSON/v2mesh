@@ -7,6 +7,9 @@
 // box + hemispheres, hemisphere sandwich) plus concave and thin cases (torus,
 // U-bend, hollow ball, thin slab), junction cases (T-junction, two balls) and
 // nested shells. Unit voxels on an n^3 grid spanning (-1,1)^3.
+// Walton's thesis:
+//   R. Walton, "GPU Accelerated Force-Equilibrium Mesh Generation for Multi-Label
+//   Domains", MS thesis, Northeastern University (2026), doi:10.17760/D20859598
 
 #ifndef V2MESH_SHAPES_H
 #define V2MESH_SHAPES_H
