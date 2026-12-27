@@ -7,7 +7,7 @@ orthogonal slices through the mesh centre by default.
 
 usage: python3 tools/v2mslice.py mesh.jmsh out.png [--pos x,y,z] [--names a,b,..]
        [--zoom x0,x1,y0,y1 (fractions of the axial slice)] [--color label|size]
-       [--hrange lo,hi (mm, the size colour scale)] [--dpi N]
+       [--hrange lo,hi (mm, the size colour scale)] [--title T] [--dpi N]
 """
 
 import argparse
@@ -89,6 +89,7 @@ def main():
     ap.add_argument(
         "--zoom", default=None, help="x0,x1,y0,y1: an extra zoomed panel of the axial slice"
     )
+    ap.add_argument("--title", default=None, help="the figure's title (default: the file's name)")
     ap.add_argument("--dpi", type=int, default=150)
     ap.add_argument("--lw", type=float, default=0.08, help="element edge width")
     ap.add_argument(
@@ -119,7 +120,15 @@ def main():
 
     panels = [(2, "axial"), (1, "coronal"), (0, "sagittal")]
     npan = len(panels) + (1 if a.zoom else 0)
-    fig, axs = plt.subplots(1, npan, figsize=(5.2 * npan, 5.6))
+    # panels of one height, each as wide as its slice
+    ext = hi - lo
+    asp = [ext[0] / ext[1], ext[0] / ext[2], ext[1] / ext[2]]
+    if a.zoom:
+        f = [float(v) for v in a.zoom.split(",")]
+        asp.append((f[1] - f[0]) * ext[0] / ((f[3] - f[2]) * ext[1]))
+    fig, axs = plt.subplots(
+        1, npan, figsize=(4.6 * sum(asp) + 0.8 * npan, 6.3), gridspec_kw={"width_ratios": asp}
+    )
     axial = None
 
     def faces(cols):
@@ -136,12 +145,9 @@ def main():
         ax.set_aspect("equal")
         ax.set_xlabel(axn[other[0]] + " (mm)")
         ax.set_ylabel(axn[other[1]] + " (mm)")
-        ax.set_title(
-            f"{title}: {axn[axis]} = {pos[axis]:.1f} mm ({len(polys)} elements cut)", fontsize=10
-        )
+        ax.set_title(f"{title}, {axn[axis]} = {pos[axis]:.0f} mm", fontsize=12)
 
     if a.zoom:
-        f = [float(v) for v in a.zoom.split(",")]
         polys, cols, other = axial
         ax = axs[-1]
         pc = PolyCollection(polys, facecolors=faces(cols), edgecolors="k", linewidths=4 * a.lw)
@@ -157,7 +163,7 @@ def main():
         ax.set_xlim(x0, x1)
         ax.set_ylim(y0, y1)
         ax.set_aspect("equal")
-        ax.set_title("axial, zoomed", fontsize=10)
+        ax.set_title("axial, zoomed", fontsize=12)
 
     if by_size:
         cax = fig.add_axes((0.3, 0.075, 0.4, 0.022))
@@ -174,11 +180,14 @@ def main():
             handles=handles,
             loc="lower center",
             ncol=min(len(handles), 9),
-            fontsize=8,
+            fontsize=11,
             frameon=False,
         )
-    fig.suptitle(f"{os.path.basename(a.mesh)}: {len(P)} nodes, {len(T)} tets", fontsize=11)
-    fig.tight_layout(rect=(0, 0.17 if by_size else 0.06, 1, 0.96))
+    fig.suptitle(
+        f"{a.title or os.path.basename(a.mesh)}: {len(P):,} nodes, {len(T):,} tetrahedra",
+        fontsize=14,
+    )
+    fig.tight_layout(rect=(0, 0.17 if by_size else 0.12, 1, 0.98))
     fig.savefig(a.png, dpi=a.dpi)
 
 

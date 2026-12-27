@@ -9,7 +9,7 @@ each coloured by its tet's label, projected orthographically and painted back to
 front: fast and light enough for multi-million-tet meshes.
 
 usage: python3 tools/v2mcut.py mesh.jmsh out.png [--axis y] [--pos P] [--keep ge|le]
-       [--view elev,azim] [--names a,b,..] [--dpi N]
+       [--view elev,azim] [--names a,b,..] [--title T] [--dpi N]
 """
 
 import argparse
@@ -118,6 +118,7 @@ def main():
         "--view", default=None, help="elev,azim (default: facing the cut, slightly tilted)"
     )
     ap.add_argument("--names", default=None, help="label names, comma separated (label 1 first)")
+    ap.add_argument("--title", default=None, help="the figure's title (default: the file's name)")
     ap.add_argument("--dpi", type=int, default=150)
     a = ap.parse_args()
 
@@ -155,8 +156,8 @@ def main():
 
     jl, dmin = quality(P, T)
 
-    fig = plt.figure(figsize=(17, 6))
-    ax = fig.add_axes([0.01, 0.1, 0.47, 0.82])
+    fig = plt.figure(figsize=(14, 6))
+    ax = fig.add_axes([0.01, 0.09, 0.46, 0.79])
     lw = 0.06 if len(F) < 600000 else 0.03
     ax.add_collection(
         PolyCollection(xy[order], facecolors=col[order], edgecolors=(0, 0, 0, 0.45), linewidths=lw)
@@ -166,9 +167,8 @@ def main():
     ax.set_axis_off()
     op = ">=" if a.keep == "ge" else "<="
     ax.set_title(
-        f"tets with centroid {a.axis} {op} {pos:.1f} mm: {int(sel.sum())} of {len(T)} "
-        f"({len(F)} faces drawn)",
-        fontsize=10,
+        f"cut-away: the {int(sel.sum()):,} elements at {a.axis} {op} {pos:.0f} mm",
+        fontsize=11,
     )
     names = a.names.split(",") if a.names else None
     handles = [
@@ -180,33 +180,37 @@ def main():
     ]
     ax.legend(
         handles=handles,
-        loc="upper left",
-        bbox_to_anchor=(0.0, -0.01),
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.01),
         ncol=min(len(handles), 9),
-        fontsize=7,
+        fontsize=10,
         frameon=False,
     )
 
-    h1 = fig.add_axes([0.54, 0.14, 0.2, 0.72])
+    h1 = fig.add_axes([0.54, 0.13, 0.2, 0.7])
     h1.hist(jl, bins=60, range=(0, 1), color="steelblue")
     h1.set_yscale("log")
     h1.set_xlabel("Joe-Liu quality")
-    h1.set_ylabel("tets")
+    h1.set_ylabel("elements")
     h1.set_title(
-        f"Joe-Liu: min {jl.min():.3f}  P5 {np.percentile(jl, 5):.3f}  median {np.median(jl):.3f}",
-        fontsize=9,
+        f"quality: median {np.median(jl):.2f}, 5th percentile {np.percentile(jl, 5):.2f}\n"
+        f"minimum {jl.min():.3f}",
+        fontsize=10,
     )
 
-    h2 = fig.add_axes([0.78, 0.14, 0.2, 0.72])
+    h2 = fig.add_axes([0.79, 0.13, 0.2, 0.7])
     h2.hist(dmin, bins=60, range=(0, 70.53), color="darkorange")
     h2.set_yscale("log")
     h2.set_xlabel("minimum dihedral angle (deg)")
     h2.set_title(
-        f"min dihedral: min {dmin.min():.2f}  <5: {int((dmin < 5).sum())}  <10: {int((dmin < 10).sum())}  "
-        f"median {np.median(dmin):.1f}",
-        fontsize=9,
+        f"min dihedral: median {np.median(dmin):.0f}°, minimum {dmin.min():.1f}°\n"
+        f"below 10°: {int((dmin < 10).sum()):,} of {len(T):,}",
+        fontsize=10,
     )
-    fig.suptitle(f"{os.path.basename(a.mesh)}: {len(P)} nodes, {len(T)} tets", fontsize=11)
+    fig.suptitle(
+        f"{a.title or os.path.basename(a.mesh)}: {len(P):,} nodes, {len(T):,} tetrahedra",
+        fontsize=13,
+    )
     fig.savefig(a.png, dpi=a.dpi)
 
 

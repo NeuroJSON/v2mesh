@@ -17,9 +17,9 @@ surfaces between tissues are shared exactly, and the outside is never meshed. A
 
 It is fast because the heavy part runs on the GPU: the nodes are placed by a
 spring (truss) relaxation — the moving-particle idea of DistMesh — as OpenCL
-kernels, and the exact Delaunay tetrahedrization is built on the GPU too. A
-brain head model with a million elements takes seconds, not minutes. No GPU? The
-same command runs on the CPU.
+kernels, and the exact Delaunay tetrahedrization is built on the GPU too. A head
+model with a million elements takes about 4 seconds. No GPU? The same command
+runs on the CPU, and gives the same mesh.
 
 > **Who it's for:** anyone who builds finite-element or Monte Carlo models from
 > medical or microscopy images — brain and head models for optical, EEG/MEG or
@@ -29,7 +29,7 @@ same command runs on the CPU.
 > probabilities) directly and never needs a surface mesh first.
 
 <p align="center">
-  <img src="docs/images/ants_tpm_cut.png" width="100%" alt="An adult head model from the ANTS atlas tissue probabilities: a cut-away of 950 thousand tetrahedra and their quality histograms">
+  <img src="docs/images/ants_tpm_cut.png" width="100%" alt="An adult head model from the ANTS atlas tissue probabilities: a cut-away of 1.3 million tetrahedra and their quality histograms">
 </p>
 
 ---
@@ -46,7 +46,10 @@ same command runs on the CPU.
   - [v2m (GUI)](#v2m-gui)
 - [Controlling the mesh](#controlling-the-mesh)
 - [Output](#output)
+  - [Reproducible meshes](#reproducible-meshes)
 - [Processing modes](#processing-modes)
+  - [Inflated surfaces](#inflated-surfaces)
+  - [Surface regions](#surface-regions)
 - [Shape input](#shape-input)
 - [Command-line reference](#command-line-reference)
 - [Performance](#performance)
@@ -65,23 +68,25 @@ same command runs on the CPU.
   surface repair, no boolean operations first.
 - **Conforming by construction.** Neighbouring tissues share their interface
   triangles; nodes sit on the interfaces and on the curves where three tissues
-  meet. The mesh is checked and repaired until it conforms.
+  meet. The mesh is checked and repaired, and the log counts what is left, if
+  anything, where a layer is thinner than the elements.
 - **Any number of tissues.** Two, six, seventeen — the 18-class siamize brain
   segmentation meshes with its deep grey nuclei as separate regions.
-- **Fast on a GPU, correct without one.** The relaxation and the Delaunay
-  tetrahedrization run as OpenCL kernels, on NVIDIA, AMD, Intel and Apple GPUs. The device
-  Delaunay is exact: it builds the same tetrahedra as the CPU code from the
-  same nodes. The CPU path is always there.
+- **Fast on a GPU, correct without one.** The relaxation runs as OpenCL kernels
+  on NVIDIA, AMD, Intel and Apple GPUs, and so does the Delaunay tetrahedrization
+  where the GPU has double precision. The device Delaunay is exact: it builds the
+  same tetrahedra as the CPU code. The CPU path is always there.
 - **Good elements.** Graded sizes, a radius-edge bound (`-q`, as in TetGen),
-  sliver removal and smoothing: a median Joe-Liu quality near 0.88, and fewer
-  than one element in ten thousand below 10° on brain models.
+  sliver removal and smoothing: on head models, a median Joe-Liu quality near
+  0.88, and one or two elements in ten thousand with a dihedral angle below 10°.
 - **Sizes where you want them.** A default size, per-tissue sizes, automatic
   refinement at curved and thin structures, or your own sizing field.
 - **Deterministic.** The same input gives the same mesh, byte for byte, on a GPU or
   the CPU, with any number of threads and on any operating system (see
   [Reproducible meshes](#reproducible-meshes)).
-- **Three front ends, one engine.** A command-line program, a MATLAB/Octave
-  function and a Python package, all calling the same code.
+- **One engine, four front ends.** A command-line program, a MATLAB/Octave
+  function, a Python package and a graphical program (`v2m`), all running the same
+  code.
 
 ---
 
@@ -134,14 +139,21 @@ addpath('/path/to/v2mesh/matlab');
 ```
 
 Every CI run also produces prebuilt Linux MEX files (the repository's *Actions*
-tab, artifacts `v2mesh-matlab-mex-linux` and `v2mesh-octave-mex-linux`).
+tab, artifacts `v2mesh-matlab-mex-linux` and `v2mesh-octave-mex-linux`;
+downloading them needs a GitHub login).
 
 ### The command-line program
 
-Every CI run produces standalone binaries for Linux, macOS and Windows
-(artifacts `v2mesh-linux-x86_64`, `v2mesh-macos-15` for Apple Silicon,
-`v2mesh-macos-15-intel`, `v2mesh-windows-x64`).
-They need no installation; an OpenCL driver is optional.
+Download the latest build from <https://mcx.space/nightly/github/>, unzip it and
+run it; an OpenCL driver is optional.
+
+| System | File |
+|---|---|
+| Linux (x86_64) | `v2mesh-linux-x86_64-github-latest.zip` |
+| macOS (Apple Silicon) | `v2mesh-macos-arm64-github-latest.zip` |
+| macOS (Intel) | `v2mesh-macos-x86_64-github-latest.zip` |
+| Windows (x64) | `v2mesh-windows-x64-github-latest.zip` |
+| Linux (x86_64), with the `v2m` graphical program | `v2m-linux-x86_64-github-latest.zip` |
 
 ### Build from source
 
@@ -271,8 +283,12 @@ runs v2mesh, and shows the image and the mesh together, in millimetres. You
 can crop both to an x/y/z box (the mesh as a cut-out of its elements), and make
 them translucent. It also opens surfaces (`.jmsh`/`.bmsh` `MeshSurf`/`MeshTri3`, `.off`,
 `.stl`) and runs the mesh modes on the mesh shown (remesh, repair, cdt,
-optimize; see [Processing modes](#processing-modes)). Build it with
-`make -C v2m`.
+optimize; see [Processing modes](#processing-modes)). Get it with the
+[Linux download](#the-command-line-program), or build it with `make -C v2m`.
+
+<p align="center">
+  <img src="docs/images/v2m_volume.png" width="100%" alt="The Colin27 head's labels in v2m: cut open, and with the scalp, skull and CSF hidden">
+</p>
 
 ---
 
@@ -680,14 +696,14 @@ two AMD cards here do not beat a 64-core CPU yet (the same machine takes 28 s
 without them): their relaxation is much slower than on the NVIDIA cards, and
 AMD's driver compiles the kernels again in every run (about 6 s).
 
-Other models, timed with an earlier version on the TITAN V; 0.6.0 is faster:
+Other models, on the TITAN V and the Ryzen 7 9800X3D:
 
 | Model | Tissues | Elements | Time |
 |---|---|---|---|
-| ANTS 40–44-year atlas (brain2mesh's sample data) | 5 | 0.95 M | 6.6 s (brain2mesh: 28 s) |
-| siamize probability map, SPM's 6 classes | 5 | 6.8 M | 40 s |
-| siamize probability map, 18 classes | 17 | 7.3 M | 51 s |
-| A 2-D brain slice (183 × 219 pixels) | 5 | 30 k triangles | 0.4 s |
+| ANTS 40–44-year atlas (brain2mesh's sample data), `--size 6 --tpm-sigma 1` | 5 | 1.3 M | 3.6 s |
+| siamize probability map, SPM's 6 classes | 5 | 6.6 M | 10.0 s |
+| siamize probability map, 18 classes | 17 | 7.1 M | 12.7 s |
+| A 2-D brain slice (181 × 217 pixels), `--size 1.5` | 5 | 29 k triangles | 0.3 s |
 
 ---
 
@@ -715,9 +731,9 @@ Other models, timed with an earlier version on the TITAN V; 0.6.0 is faster:
 ## Troubleshooting
 
 **`OpenCL unavailable ... running on the CPU`.** No OpenCL library (`no OpenCL
-loader found`), no usable OpenCL device, or it was busy or out of memory. The run is slower, and its mesh as
-good, though not byte for byte the GPU's. If the message says `OpenCL build failed` on an AMD GPU
-or `pocl`, update to 0.6.0 or newer.
+loader found`), no usable OpenCL device, or it was busy or out of memory. The
+run is slower, and its mesh is the same. If the message says `OpenCL build
+failed` on an AMD GPU or `pocl`, update to 0.6.0 or newer.
 Install your GPU vendor's driver (or `pocl` for a CPU OpenCL device). On a
 shared GPU, other programs holding its memory can cause this too.
 
@@ -748,10 +764,11 @@ meet in one small neighbourhood, and the extra interfaces are lost there. Merge
 classes (`--tpm-map`, `--tpm-spm6`), or raise `V2M_BL` in
 `src/opencl/v2m_grid_body.cl`.
 
-**A few conformity residuals remain** — a handful of bad faces in a
-million-element brain. They sit where layers are thinner than a voxel; the
-per-tissue volume errors in the summary show whether they matter. More
-`--repair` rounds or smaller elements there reduce them.
+**A few conformity residuals remain** — some hundreds to a few thousand bad faces
+among a head model's millions. They sit where a layer is about as thin as a voxel,
+or much thinner than the elements; the per-tissue volume errors in the summary
+show whether they matter. Elements that follow the layers' thickness (`--thick 1`)
+or, for a probability map, some smoothing (`--tpm-sigma 1`) remove most of them.
 
 **The MATLAB MEX crashes on load** (an older build). MATLAB's own OpenMP runtime
 lacks some of GCC's newer entry points; builds from 0.5.0 on avoid them.
@@ -768,11 +785,13 @@ it is building from source; that needs CMake and a C++11 compiler.
 src/                  the mesher (C++11)
 src/opencl/           OpenCL kernels, shared with the CPU reference code
 src/io/               NIfTI / JNIfTI readers (from siamize)
-third_party/          the exact Delaunay (CDT), JSON, compression
+third_party/          the exact Delaunay (CDT); jdai (JSON, compression)
 matlab/               the MATLAB / Octave front end and its tests
-pyv2mesh/           the Python package and its tests
+pyv2mesh/             the Python package and its tests
 tests/                command-line tests
-tools/                plotting and checking scripts (v2mslice.py, v2mcut.py, v2mcheck.py, ...)
+v2m/                  the graphical program
+tools/                plotting and checking scripts (v2mslice.py, v2mcut.py, v2mcheck.py, ...);
+                      readme_images.sh redraws this page's images
 ```
 
 ```sh
@@ -784,17 +803,21 @@ make pretty           # format the code (astyle, black, mh_style); CI checks it
 CI builds and tests the program on Linux, macOS and Windows, the Python module
 and its wheels, and the Octave and MATLAB MEX, on every push.
 
-A few environment variables help when looking inside: `V2M_GDEL=0` keeps the
-Delaunay on the CPU, `V2M_GDEL_FLOAT=0` runs its GPU sign tests in double only
-(default: in single precision first, and in double when that is not certain; same mesh), `V2M_TESS_TIMING=1` times the tessellation steps,
-`V2M_TPM_TIMING=1` the probability-map reading and labelling,
-`V2M_GDEL_PROFILE=1` the GPU Delaunay's kernels, `V2M_MCL_PROFILE=1` the GPU mesh passes, `V2M_CL_PROFILE=1` the
-relaxation's, `V2M_LOCAL_MOVES=0` rebuilds the Delaunay after every repair round
-that moved a node (instead of moving it in place; `V2M_LOCAL_MOVES_CHECK=1`
-compares the in-place Delaunay with a fresh one), `V2M_FULL_ROUNDS=1` redoes every tet in each repair round (default: only the changed ones; same mesh), `V2M_RELAX_TRACE=1` shows where the relaxation is still moving nodes,
-`V2M_GPU_MESH=0` keeps the optimiser's smoothing, its adjacency, and the first labelling and edge checks on the CPU
-(same mesh; they run on the `--gpu` device by default), `V2M_OMP_MAX_THREADS` caps the CPU threads (default: all logical threads up to 64; a lower cap helps on a busy machine; `OMP_NUM_THREADS` is respected), and `V2M_CL_DIR` loads
-the OpenCL kernels from a directory instead of the built-in copy.
+Environment variables for looking inside. The mesh stays the same, except with
+`V2M_LOCAL_MOVES=0`:
+
+| Variable | Effect |
+|---|---|
+| `V2M_GDEL=0` | the Delaunay on the CPU |
+| `V2M_GDEL_FLOAT=0` | the GPU Delaunay's sign tests in double only (default: single precision first, double when that is not certain) |
+| `V2M_GPU_MESH=0` | the optimiser's smoothing and adjacency, and the first labelling and edge checks, on the CPU |
+| `V2M_FULL_ROUNDS=1` | every repair round redoes every tet, not only the changed ones |
+| `V2M_LOCAL_MOVES=0` | the Delaunay rebuilt after every repair round that moved a node, not updated in place; `V2M_LOCAL_MOVES_CHECK=1` compares the two |
+| `V2M_OMP_MAX_THREADS` | the most CPU threads (default: all logical ones, up to 64; fewer help on a busy machine); `OMP_NUM_THREADS` is respected |
+| `V2M_CL_DIR` | the OpenCL kernels from this directory, not the built-in copy |
+| `V2M_TESS_TIMING=1`, `V2M_TPM_TIMING=1` | times of the tessellation's steps; of reading and labelling a probability map |
+| `V2M_CL_PROFILE=1`, `V2M_GDEL_PROFILE=1`, `V2M_MCL_PROFILE=1` | times of the GPU kernels: relaxation; Delaunay; mesh passes |
+| `V2M_RELAX_TRACE=1` | where the relaxation is still moving nodes |
 
 ---
 
@@ -829,17 +852,17 @@ texts.
 
 ## Credits and links
 
-- **Qianqian Fang** — author, with assistance from the AI coding assistant
+- Developed with assistance from the AI coding assistant
   [Claude](https://claude.ai) (Anthropic).
-- v2mesh re-develops the moving-particle (truss) mesher of **Q. Fang, SPIE
-  2006**, and the multi-label GPU version of **Ryan Walton's MS thesis**, on the
+- v2mesh re-develops a moving-particle (truss) mesher presented at SPIE in 2006,
+  and the multi-label GPU version of **Ryan Walton's MS thesis**, on the
   force-equilibrium method of **DistMesh** (P.-O. Persson and G. Strang, *SIAM
   Review* 46(2), 2004).
 - The exact Delaunay is by **L. Diazzi, D. Panozzo, A. Vaxman and M. Attene**,
   "Constrained Delaunay Tetrahedrization: A Robust and Practical Approach",
   *ACM Trans. Graph.* 42(6), 2023, on **M. Attene**'s indirect predicates.
 - The tissue models and the probability-map workflow follow **brain2mesh**
-  (A. P. Tran, S. Yan, Q. Fang, *Neurophotonics* 7(1), 015008, 2020) and
+  (A. P. Tran et al., *Neurophotonics* 7(1), 015008, 2020) and
   **iso2mesh**.
 - Related projects: [iso2mesh](https://github.com/fangq/iso2mesh),
   [brain2mesh](https://github.com/fangq/brain2mesh),

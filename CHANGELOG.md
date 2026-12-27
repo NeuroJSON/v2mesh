@@ -43,6 +43,8 @@ from macOS's. The meshes also differ a little from 0.5.0's, with similar quality
 - The README lists the devices tested, and describes `--inflate`, `--mode
   convert`, `--tpm-pair` and `--tpm-gap`.
 - What makes a mesh reproducible.
+- New images and timings, made with this version (`tools/readme_images.sh`), and
+  where to download the programs.
 
 ## 0.5.0 (2026-12-18)
 

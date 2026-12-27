@@ -55,7 +55,7 @@ PRETTY_CPP := src/v2m_pipeline.cpp src/v2m_pipeline.h src/v2m_mex.cpp src/pyv2me
 
 pretty:
 	astyle $(ASTYLE_FLAGS) $(PRETTY_CPP)
-	python3 -m black -l 100 pyv2mesh tools/mkgray_jacobian.py tools/v2mslice.py tools/v2mcut.py
+	python3 -m black -l 100 pyv2mesh tools/mkgray_jacobian.py tools/v2mslice.py tools/v2mcut.py tools/v2m2d.py
 	mh_style --fix matlab
 
 clean:
