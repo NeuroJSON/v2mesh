@@ -108,8 +108,9 @@ type
     MainAdd_ShapeTorus, MainAdd_ShapeSphereShell, MainAdd_ShapeSphereSegment, MainAdd_ShapePlane3, MainAddCSG,
     MainAdd_CSGUnion, MainAdd_CSGIntersect, MainAdd_CSGSubtract, MainShapeDel, MainShapeUp, MainShapeDown, MainSep4,
     MainShapePanel, MainMesh, MainRun, MainStop, MainSep5, MainMode, MainMode_mesh, MainMode_surface, MainMode_remesh,
-    MainMode_repair, MainMode_cdt, MainMode_optimize, MainSettings, MainSect0, MainSect1, MainSect2, MainSect3,
-    MainSect4, MainSect5, MainSect6, MainSect7, MainSect8, MainSect9, MainSep6, MainMeshPanel, MainView, MainFit,
+    MainMode_repair, MainMode_cdt, MainMode_optimize,
+    MainMode_inflate, MainMode_check, MainSettings, MainSect0, MainSect1, MainSect2, MainSect3,
+    MainSect4, MainSect5, MainSect6, MainSect7, MainSect8, MainSect9, MainSect10, MainSep6, MainMeshPanel, MainView, MainFit,
     MainResetView, MainSep7, MainShowVol, MainShowMesh, MainShowEdges, MainResetClip, MainDispSettings, MainDSect0,
     MainDSect1, MainDSect2, MainDSect3, MainDSect4, MainSep8, MainPanMeshing, MainPanDisplay, MainPanShapes,
     MainPanReset, MainHelp, MainHelpV2m, MainHelpV2mesh, MainHelpIssues, MainSep9, MainAbout, MainRecent: TMenuItem;
@@ -361,6 +362,8 @@ type
     { brain2mesh (1) / siamize (2): run it on the volume open; its panel's other
       arguments; its panel shown }
     procedure RunTool(ATool: Integer);
+    function IsSiam9: Boolean;
+    function B2MCopyFile: string;
     procedure SetToolArgs(ATool: Integer; const AArgs: string);
     procedure ShowToolPanel(ATool: Integer);
     function SaveImage(const AFileName: string; AWidth, AHeight: Integer): Boolean;
@@ -399,13 +402,13 @@ implementation
 {$R *.lfm}
 
 const
-  Options: array[0..57] of TI2MOption = (
+  Options: array[0..79] of TI2MOption = (
     (Flag: '--mode'; Caption: 'Make'; Kind: okChoice;
      Default: 'mesh: tets of the volume|surface: the volume''s surfaces|remesh: tets of the mesh''s surfaces|' +
        'repair: clean surfaces of the mesh|cdt: tets keeping the mesh''s surfaces|optimize: better tets of the mesh|' +
-       'inflate: inflated surfaces of the mesh (Inflation)';
-     Hint: 'what to make of what: the volume (mesh, surface) or the mesh shown (remesh, repair, cdt, optimize; ' +
-       'a tet mesh gives its region surfaces)'; Group: 'Mode'),
+       'inflate: inflated surfaces of the mesh (Inflation)|check: a report on the mesh (in the log)';
+     Hint: 'what to make of what: the volume (mesh, surface) or the mesh shown (remesh, repair, cdt, optimize, ' +
+       'inflate, check; a tet mesh gives its region surfaces)'; Group: 'Mode'),
     (Flag: '--faces'; Caption: 'Also write the region surfaces'; Kind: okBool; Default: '';
      Hint: 'tets and their region surfaces (MeshTri) together'; Group: ''),
     (Flag: '--exact-tess'; Caption: 'Surfaces: tessellate every node'; Kind: okBool; Default: '';
@@ -424,6 +427,11 @@ const
     (Flag: '--auto-labels'; Caption: 'Unlabelled cells'; Kind: okChoice; Default: '(default: cell)|depth';
      Hint: 'surfaces without labels: each enclosed cell a region (outermost, then largest first), or the ' +
        'number of surfaces around it'; Group: ''),
+    (Flag: '--step-tol'; Caption: 'CAD: chord tolerance (mm)'; Kind: okFloat; Default: '0.05 % of model';
+     Hint: 'a STEP model: how far its triangles may be from the exact surface (the ' +
+       'Element size caps their edges)'; Group: ''),
+    (Flag: '--step-angle'; Caption: 'CAD: max turn (deg)'; Kind: okFloat; Default: '15';
+     Hint: 'a STEP model: the largest turn of a segment, or between neighbouring triangles'; Group: ''),
     (Flag: '--size'; Caption: 'Element size (mm)'; Kind: okFloat; Default: '3 x voxel';
      Hint: 'default element size'; Group: 'Sizing'),
     (Flag: '--hmin'; Caption: 'Smallest size (mm)'; Kind: okFloat; Default: 'size/3';
@@ -441,6 +449,8 @@ const
      Hint: 'sizing gradient limit'; Group: ''),
     (Flag: '--thick'; Caption: 'Thin layers (B)'; Kind: okFloat; Default: '0 = off';
      Hint: 'thin layers: h <= local thickness / B'; Group: ''),
+    (Flag: '--thin-floor'; Caption: 'Thinnest size (voxels)'; Kind: okFloat; Default: '0.5';
+     Hint: 'thin layers: the smallest element size they may ask for, in voxels'; Group: ''),
     (Flag: '-q'; Caption: 'Max radius-edge'; Kind: okFloat; Default: '2.0';
      Hint: 'max radius-edge ratio (0 = off)'; Group: 'Quality'),
     (Flag: '--maxvol'; Caption: 'Max tet volume (mm3)'; Kind: okFloat; Default: '0 = off';
@@ -461,10 +471,27 @@ const
      Hint: 'FIRE (inertial, adaptive time step) or the Jacobi step'; Group: 'Relaxation'),
     (Flag: '--iters'; Caption: 'Relax iterations'; Kind: okInt; Default: '500';
      Hint: 'max relaxation iterations'; Group: ''),
+    (Flag: '--dptol'; Caption: 'Stop below (x h)'; Kind: okFloat; Default: '0.002';
+     Hint: 'stop relaxing when 99% of the nodes move less than this share of h in a step (0 = run every ' +
+       'iteration)'; Group: ''),
+    (Flag: '--dt'; Caption: 'First step'; Kind: okFloat; Default: '0.5';
+     Hint: 'the Jacobi relaxation factor, and FIRE''s first time step'; Group: ''),
+    (Flag: '--fire-dtmax'; Caption: 'FIRE: largest step'; Kind: okFloat; Default: '2';
+     Hint: 'FIRE''s largest time step, as a multiple of the first'; Group: ''),
+    (Flag: '--fscale'; Caption: 'Rest length / h'; Kind: okFloat; Default: '1.2';
+     Hint: 'the spacing the nodes push toward, over the element size'; Group: ''),
+    (Flag: '--fsurf'; Caption: '... on interfaces'; Kind: okFloat; Default: '1.0';
+     Hint: 'the same between the nodes on an interface'; Group: ''),
+    (Flag: '--snap'; Caption: 'Snap to interfaces'; Kind: okFloat; Default: '0.5';
+     Hint: 'interior nodes closer than this x h to an interface join it'; Group: ''),
+    (Flag: '--nseed'; Caption: 'Seeding levels'; Kind: okInt; Default: '8';
+     Hint: 'coarse seeding levels'; Group: ''),
     (Flag: '--thin'; Caption: 'Seed thinning (B)'; Kind: okFloat; Default: '0 = off';
      Hint: 'drop each seed with a kept one of its interface / label closer than B*h (e.g. 0.7)'; Group: ''),
     (Flag: '--sigma'; Caption: 'Smoothing (voxels)'; Kind: okFloat; Default: '1';
      Hint: 'indicator smoothing'; Group: ''),
+    (Flag: '--sigma-thin'; Caption: '... in thin layers'; Kind: okFloat; Default: '0.35';
+     Hint: 'interface smoothing (voxels) where a layer is thinner than 2-4 voxels (0 = off)'; Group: ''),
     (Flag: '--trap'; Caption: 'Boundary trapping'; Kind: okChoice; Default: '(default: smooth)|smooth|voxel';
      Hint: 'smooth sub-voxel interface or exact voxel faces'; Group: ''),
     (Flag: '--surf-smooth'; Caption: 'Surface smoothing passes'; Kind: okInt; Default: '0 = off';
@@ -523,6 +550,24 @@ const
      Hint: 'the mean curvature averaged over this many rings'; Group: ''),
     (Flag: '--inflate-keep'; Caption: 'Keep'; Kind: okChoice; Default: '(default: auto)|auto|area|volume';
      Hint: 'what each closed surface keeps: area (FreeSurfer''s), volume (fits the fixed head of a moving mesh)'; Group: ''),
+    (Flag: '--inflate-relax'; Caption: 'Relaxation passes'; Kind: okInt; Default: '10';
+     Hint: 'edge relaxation passes after each step'; Group: ''),
+    (Flag: '--inflate-avg'; Caption: 'Averaging passes'; Kind: okInt; Default: '0';
+     Hint: 'each step''s displacement averaged N times over the surface (FreeSurfer''s n_averages)'; Group: ''),
+    (Flag: '--inflate-substep'; Caption: 'Steps per tet move'; Kind: okInt; Default: '1';
+     Hint: 'with the tets moved too: steps between their moves'; Group: ''),
+    (Flag: '--inflate-cot'; Caption: 'Smoothing weights'; Kind: okChoice; Default: '(default: 0)|0|1';
+     Hint: '0: uniform (the triangles even out); 1: cotangent (mean curvature flow)'; Group: ''),
+    (Flag: '--inflate-cot-finish'; Caption: 'Cotangent finish'; Kind: okInt; Default: '2';
+     Hint: 'small cotangent steps at the end: the needles out'; Group: ''),
+    (Flag: '--inflate-finish'; Caption: 'Taubin finish'; Kind: okInt; Default: '10';
+     Hint: 'Taubin passes at the end: the small cones and dimples out'; Group: ''),
+    (Flag: '--inflate-sulc-tau'; Caption: 'Sulc reference (tau)'; Kind: okFloat; Default: '150';
+     Hint: 'sulc: ref -- the depth below the surface smoothed this far'; Group: ''),
+    (Flag: '--inflate-sulc-hp'; Caption: 'Sulc high-pass (rings)'; Kind: okInt; Default: '0 = off';
+     Hint: 'sulc minus its mean over about N rings'; Group: ''),
+    (Flag: '--inflate-orig'; Caption: 'Surfaces before too'; Kind: okChoice; Default: '(default: 1)|0|1';
+     Hint: 'also write each surface before inflating (pre-smoothed), sharing its faces'; Group: ''),
     (Flag: '--gpu'; Caption: 'OpenCL device'; Kind: okFlagArg; Default: 'first GPU';
      Hint: 'relax on an OpenCL device (blank: the first GPU)'; Group: 'Run'),
     (Flag: '--preserve'; Caption: 'Preserve voxel labels'; Kind: okFloat; Default: '0 = off';
@@ -530,7 +575,12 @@ const
     (Flag: '--jseed'; Caption: 'Junction seeds'; Kind: okFloat; Default: '0.8';
      Hint: 'junction-line seeds, one per C x spacing cell (0 = off)'; Group: ''),
     (Flag: '--no-corners'; Caption: 'No fixed corners'; Kind: okBool; Default: '';
-     Hint: 'no fixed nodes where >= 4 labels meet'; Group: ''));
+     Hint: 'no fixed nodes where >= 4 labels meet'; Group: ''),
+    (Flag: '--jdata'; Caption: 'File encoding'; Kind: okText; Default: 'zip=zlib,level=1';
+     Hint: 'JData encoding of the mesh file: ''key=value,..'' -- zip=zlib gzip lz4 lz4hc base64 none, level, ' +
+       'thread, chunk, shuffle, const, min, align (v2mesh --help lists them)'; Group: ''),
+    (Flag: '--full-paths'; Caption: 'Full paths in the header'; Kind: okBool; Default: '';
+     Hint: 'the mesh header''s record of the command keeps the files'' whole paths (default: their names only)'; Group: ''));
 
   { the brain2mesh (gpu_brain2mesh) panel's options: -i the volume open, -o the Output }
   B2MOptions: array[0..18] of TI2MOption = (
@@ -574,42 +624,61 @@ const
      Hint: 'the OpenCL device, 1-based (brain2mesh --cl-info lists them)'; Group: ''));
 
   { the siamize panel's options: -i the volume open (a T1 MRI), -o the Output }
-  SiamOptions: array[0..13] of TI2MOption = (
-    (Flag: '-M'; Caption: 'Models'; Kind: okChoice; Default: '(default: fold 0)|0|0,1,2,3,4|0,1,2';
-     Hint: 'the network folds averaged: more is better and slower (~540 MB each, downloaded on first use)'; Group: 'Segmentation'),
-    (Flag: '-C'; Caption: 'Classes'; Kind: okChoice; Default: '(default: 18, SIAM)|18|spm';
-     Hint: '18 SIAM classes, or SPM''s 6 tissues (GM, WM, CSF, bone, soft, air)'; Group: ''),
+  SiamOptions: array[0..19] of TI2MOption = (
+    (Flag: '--siam'; Caption: 'SIAM model'; Kind: okChoice; Default: '(default: 0.3)|0.3|0.4';
+     Hint: '0.3: 18 classes at 0.75 mm. 0.4: 9 classes (GM, thalamus, deep nuclei, WM, cerebellum, CSF, skull, ' +
+       'head), a 1 mm stage then a 0.5 mm one; for brain2mesh, set Classes to spm with it'; Group: 'Segmentation'),
+    (Flag: '--lowres'; Caption: 'SIAM 0.4: 1 mm stage only'; Kind: okBool; Default: '';
+     Hint: 'with SIAM 0.4 only: its first stage alone, about 5x faster, labels at 1 mm'; Group: ''),
+    (Flag: '-M'; Caption: 'Folds'; Kind: okChoice; Default: '(default: 0)|0|0,1,2|0,1,2,3,4';
+     Hint: 'the network folds averaged: more is better and slower (each downloaded on first use: ~283 MB for ' +
+       'SIAM 0.3)'; Group: ''),
+    (Flag: '-C'; Caption: 'Classes'; Kind: okChoice; Default: '(default: the model''s)|spm';
+     Hint: 'the model''s own classes (SIAM 0.3: 18, 0.4: 9), or SPM''s 6 tissues (0 air, 1 GM, 2 WM, 3 CSF, 4 ' +
+       'bone, 5 soft)'; Group: ''),
     (Flag: '--tpm'; Caption: 'Probability map (4-D)'; Kind: okBool; Default: '';
-     Hint: 'a 4-D tissue probability map instead of the labels (large: ~3 GB raw)'; Group: ''),
+     Hint: 'a 4-D tissue probability map instead of the labels'; Group: ''),
+    (Flag: '--tpm-bits'; Caption: 'TPM storage (bits)'; Kind: okChoice; Default: '(default: 16)|8|16|32';
+     Hint: '16: integers with a scale, ~15x smaller than 32, error 7.7e-6; 8: smaller, error 2e-3; 32: floats'; Group: ''),
     (Flag: '--tpm-t'; Caption: 'TPM temperature'; Kind: okFloat; Default: '1.0';
      Hint: 'softmax temperature of the probability map (> 1: softer)'; Group: ''),
     (Flag: '--parcel'; Caption: 'Cortical parcellation'; Kind: okChoice; Default: '(default: none)|dk';
      Hint: 'dk: also parcellate SIAM''s cerebral GM into the 68 Desikan-Killiany regions (brainchop''s DKatlas, ' +
-       '~1 min on the CPU), written next to the output as <output>_dk (1..34 left, 35..68 right); with the 18 or ' +
-       'the SPM classes, not the probability map'; Group: ''),
+       '~2 s on a GPU, ~30 s on the CPU), written next to the output as <output>_dk (1..34 left, 35..68 ' +
+       'right); not with the probability map'; Group: ''),
     (Flag: '--parcel-merge'; Caption: 'Merge parcellation into labels'; Kind: okBool; Default: '';
-     Hint: 'with the cortical parcellation (implies dk): no separate <output>_dk -- the segmentation''s cortical GM ' +
-       'takes 100 + the DK index instead (101..134 left, 135..168 right; still uint8), so v2mesh meshes each region; ' +
-       'brain2mesh reads them as GM'; Group: ''),
-    (Flag: '-c'; Caption: 'Compute'; Kind: okChoice; Default: '(default: auto)|auto|cpu|opencl|vulkan|metal';
-     Hint: 'where the network runs (auto: OpenCL when built with it, else the CPU)'; Group: 'Compute'),
-    (Flag: '-G'; Caption: 'GPU'; Kind: okText; Default: '0 = auto';
-     Hint: 'the GPU: 1-based over the OpenCL devices (siamize -L lists them)'; Group: ''),
+     Hint: 'with the cortical parcellation (implies dk): no separate <output>_dk -- the segmentation''s cortical ' +
+       'GM takes 100 + the DK index instead (101..134 left, 135..168 right; still uint8), so v2mesh meshes ' +
+       'each region; brain2mesh reads them as GM'; Group: ''),
+    (Flag: '-c'; Caption: 'Compute'; Kind: okChoice; Default: '(default: auto)|auto|cpu|opencl|vulkan|metal|cuda|tensorrt|coreml';
+     Hint: 'where the network runs. MNN builds: cpu, opencl, vulkan, metal; ONNX Runtime builds: cpu, cuda, ' +
+       'tensorrt, coreml'; Group: 'Compute'),
+    (Flag: '-G'; Caption: 'GPU(s)'; Kind: okText; Default: '0 = auto; 0110 = 2 and 3';
+     Hint: 'the GPU: 1-based over the OpenCL devices (siamize -L lists them); or a mask of 0 / 1 digits, ' +
+       'several GPUs sharing the work (0110: devices 2 and 3)'; Group: ''),
+    (Flag: '-W'; Caption: 'GPU shares'; Kind: okText; Default: 'e.g. 2,1';
+     Hint: 'with several GPUs: each one''s share of the work (default: a faster one takes more)'; Group: ''),
     (Flag: '-t'; Caption: 'CPU threads'; Kind: okInt; Default: 'auto';
      Hint: 'CPU worker threads (the CPU backend)'; Group: ''),
     (Flag: '--mnn-fp16'; Caption: 'Half precision (fp16)'; Kind: okBool; Default: '';
      Hint: 'run the GPU in fp16: faster, a little less accurate'; Group: ''),
     (Flag: '--lowmem'; Caption: 'Low memory'; Kind: okBool; Default: '';
      Hint: 'the low-memory preset (for hosts short of RAM or VRAM)'; Group: ''),
-    (Flag: '-u'; Caption: 'Spacing (mm)'; Kind: okFloat; Default: '0.75';
-     Hint: 'the isotropic spacing the network runs at'; Group: 'Resolution'),
+    (Flag: '-u'; Caption: 'Spacing (mm)'; Kind: okFloat; Default: '0.75 (0.4: 0.5)';
+     Hint: 'the isotropic spacing the network runs at (SIAM 0.4: 0.5, its 1 mm stage alone 1.0)'; Group: 'Resolution'),
     (Flag: '-P'; Caption: 'Patch (ZxYxX)'; Kind: okText; Default: '256x256x192';
-     Hint: 'the sliding window (smaller: less memory)'; Group: ''),
-    (Flag: '--upsample'; Caption: 'Keep the 0.75 mm grid'; Kind: okBool; Default: '';
-     Hint: 'save at the inference resolution (super-resolved) instead of the input''s grid'; Group: ''));
+     Hint: 'the sliding window (smaller: less memory); SIAM 0.4: 192x192x192, its 1 mm stage 224x192x160'; Group: ''),
+    (Flag: '--step'; Caption: 'Window step'; Kind: okFloat; Default: '0.5';
+     Hint: 'the sliding window''s stride, as a share of the patch, in (0, 1]: 0.75 or 1 is faster, with slightly ' +
+       'more seam error'; Group: ''),
+    (Flag: '--upsample'; Caption: 'Keep the network''s grid'; Kind: okBool; Default: '';
+     Hint: 'save at the network''s resolution (super-resolved) instead of the input''s grid'; Group: ''),
+    (Flag: '--jdata'; Caption: 'File encoding'; Kind: okText; Default: 'zip=slabelac';
+     Hint: 'JData encoding of a .bnii / .jnii output: ''key=value,..'' -- zip=zlib gzip lz4 lz4hc slabelac ' +
+       'labelac base64 none, level, thread, chunk, shuffle, const (siamize --help lists them)'; Group: ''));
 
   { --mode per item of the Make choice }
-  ModeNames: array[0..6] of string = ('mesh', 'surface', 'remesh', 'repair', 'cdt', 'optimize', 'inflate');
+  ModeNames: array[0..7] of string = ('mesh', 'surface', 'remesh', 'repair', 'cdt', 'optimize', 'inflate', 'check');
 
   ClipSteps = 200;
 
@@ -803,6 +872,7 @@ begin
   FreeAndNil(FShapes);
   FreeAndNil(FRecent);
   if (FShapeTemp <> '') and FileExists(FShapeTemp) then DeleteFile(FShapeTemp);
+  if FileExists(B2MCopyFile) then DeleteFile(B2MCopyFile);
   if (FOutFile <> '') and FileExists(FOutFile) then DeleteFile(FOutFile);
   if (FOutFile <> '') and FileExists(InflatedFile(FOutFile)) then DeleteFile(InflatedFile(FOutFile));
   if (FOutFile <> '') and FileExists(ChangeFileExt(FOutFile, '') + '-in' + ExtractFileExt(FOutFile)) then
@@ -1062,8 +1132,11 @@ begin
       Format('v2m-%d', [GetProcessID]) + v
   else
     FOutFile := ChangeFileExt(FOutFile, v);
-  AList.Add('-o');
-  AList.Add(FOutFile);
+  if Mode <> 'check' then   { (a report in the log, no file) }
+  begin
+    AList.Add('-o');
+    AList.Add(FOutFile);
+  end;
   AList.Add('-v');
   for i := 0 to High(Options) do
     case Options[i].Kind of
@@ -1128,14 +1201,14 @@ end;
 
 function TI2MMainForm.MeshInput: Boolean;
 begin   { (a shape design is read as its exact surface by cdt / remesh / repair: still the design) }
-  Result := (Mode <> 'mesh') and (Mode <> 'surface') and not (FShapesOn and (Mode <> 'optimize'));
+  Result := (Mode <> 'mesh') and (Mode <> 'surface') and not (FShapesOn and (Mode <> 'optimize') and (Mode <> 'check'));
 end;
 
 function TI2MMainForm.InputMeshFile: string;
 begin
   if FMeshSrc <> '' then Exit(FMeshSrc);   { (a CAD model / PLC: v2mesh reads it again, with the settings) }
-  { the last result is overwritten by the run: it goes in as a copy }
-  if (FMeshFile <> '') and (FOutFile <> '') and (ExpandFileName(FMeshFile) = ExpandFileName(FOutFile)) then
+  { the last result is overwritten by the run: it goes in as a copy (check writes nothing) }
+  if (Mode <> 'check') and (FMeshFile <> '') and (FOutFile <> '') and (ExpandFileName(FMeshFile) = ExpandFileName(FOutFile)) then
     Result := ChangeFileExt(FOutFile, '') + '-in' + ExtractFileExt(FOutFile)
   else
     Result := FMeshFile;
@@ -1617,6 +1690,7 @@ begin
       Exit;
     end;
     FVolFile := Out_;
+    FVol.OtherCodec := False;
     Log(Format('merged labels %s into %d%s: %d voxels; meshed from %s', [IntListText(Sel), lo,
       IfThen(Joined <> '', ' (' + Joined + ')', ''), k, Out_]));
   end;
@@ -2395,7 +2469,7 @@ end;
 
 function TI2MMainForm.LoadCad(const AFileName: string): Boolean;
 var
-  Tmp, Sz, Output: string;
+  Tmp, Sz, Flag, Output: string;
   Args: array of string;
   Status: Integer;
   L: TStringList;
@@ -2412,6 +2486,8 @@ begin
   Args := ['--mode', 'convert', '-i', AFileName, '-o', Tmp];
   Sz := OptionText('--size');   { (the tessellation's edge cap, as the mesh modes will use it) }
   if Sz <> '' then Args := Concat(Args, ['--size', Sz]);
+  for Flag in ['--step-tol', '--step-angle'] do
+    if OptionText(Flag) <> '' then Args := Concat(Args, [Flag, OptionText(Flag)]);
   Log(ExtractFileName(AFileName) + ': read by ' + ExtractFileName(ExeEdit.Text) + ' --mode convert ...');
   StatusBar.SimpleText := 'reading ' + ExtractFileName(AFileName) + ' ...';
   Application.ProcessMessages;
@@ -2484,17 +2560,17 @@ begin
       Log('could not copy ' + FMeshFile + ' to ' + InputMeshFile);
       Exit;
     end;
-  RunJob(0, ExeEdit.Text, L, FOutFile, CmdEdit.Text);
+  RunJob(0, ExeEdit.Text, L, IfThen(Mode = 'check', '', FOutFile), CmdEdit.Text);
   L.Free;
 end;
 
 { a program started (v2mesh, brain2mesh, siamize: ATool 0, 1, 2), its output in
-  the log; when it ends, Finished shows AOut }
+  the log; when it ends, Finished shows AOut ('': none, a report in the log) }
 procedure TI2MMainForm.RunJob(ATool: Integer; const AExe: string; AArgs: TStringList; const AOut, ACmd: string);
 begin
   FreeAndNil(FProc);
-  if FileExists(AOut) then DeleteFile(AOut);   { (a stale result is not shown as this one's) }
-  if (ATool = 0) and FileExists(InflatedFile(AOut)) then DeleteFile(InflatedFile(AOut));
+  if (AOut <> '') and FileExists(AOut) then DeleteFile(AOut);   { (a stale result is not shown as this one's) }
+  if (ATool = 0) and (AOut <> '') and FileExists(InflatedFile(AOut)) then DeleteFile(InflatedFile(AOut));
   if (ATool = 2) and FileExists(SiamParcelFile(AOut)) then DeleteFile(SiamParcelFile(AOut));
   FJob := ATool;
   FJobOut := AOut;
@@ -2579,7 +2655,9 @@ begin
   AList := TStringList.Create;
   Result := (FVolFile <> '') and not FShapesOn and FileExists(FVolFile);
   AList.Add('-i');
-  if Result then AList.Add(FVolFile) else AList.Add(IfThen(ATool = 1, '<label map>', '<T1 volume>'));
+  if Result and (ATool = 1) and FVol.OtherCodec then AList.Add(B2MCopyFile)
+  else if Result then AList.Add(FVolFile)
+  else AList.Add(IfThen(ATool = 1, '<label map>', '<T1 volume>'));
   AList.Add('-o');
   AList.Add(ToolOut(ATool));
   if ATool = 1 then
@@ -2723,8 +2801,82 @@ begin
 end;
 
 procedure TI2MMainForm.SetToolArgs(ATool: Integer; const AArgs: string);
-begin
-  if ATool = 1 then B2MExtraEdit.Text := AArgs else SiamExtraEdit.Text := AArgs;
+var
+  Toks: TStringList;
+  Ed: TI2MControls;
+  Ar: TI2MEdits;
+  Extra, Val: string;
+  i, k, n, Idx: Integer;
+  HasVal, Used: Boolean;
+  Opt: TI2MOption;
+begin   { each flag into its field, as --tn's; the others into "Other arguments" }
+  if ATool = 1 then
+  begin
+    Ed := FB2MEdits;
+    Ar := FB2MArgEdits;
+    n := Length(B2MOptions);
+  end
+  else
+  begin
+    Ed := FSiamEdits;
+    Ar := FSiamArgEdits;
+    n := Length(SiamOptions);
+  end;
+  Extra := '';
+  Toks := TStringList.Create;
+  try
+    CommandToList(AArgs, Toks);
+    i := 0;
+    while i < Toks.Count do
+    begin
+      HasVal := (i + 1 < Toks.Count) and (Copy(Toks[i + 1], 1, 1) <> '-');
+      Val := '';
+      if HasVal then Val := Toks[i + 1];
+      Used := False;
+      for k := 0 to n - 1 do
+      begin
+        if ATool = 1 then Opt := B2MOptions[k] else Opt := SiamOptions[k];
+        if Opt.Flag <> Toks[i] then Continue;
+        case Opt.Kind of
+          okBool:
+            if not HasVal then
+            begin
+              TCheckBox(Ed[k]).Checked := True;
+              Used := True;
+            end;
+          okChoice:
+            begin
+              Idx := TComboBox(Ed[k]).Items.IndexOf(Val);
+              Used := HasVal and (Idx > 0);
+              if Used then TComboBox(Ed[k]).ItemIndex := Idx;
+            end;
+          okFlagArg:
+            begin
+              TCheckBox(Ed[k]).Checked := True;
+              Ar[k].Text := Val;
+              Used := True;
+            end;
+        else
+          begin
+            Used := HasVal;
+            if Used then TEdit(Ed[k]).Text := Val;
+          end;
+        end;
+        Break;
+      end;
+      if not Used then
+      begin
+        Extra := Extra + ' ' + Toks[i];
+        if HasVal then
+          if Pos(' ', Val) > 0 then Extra := Extra + ' "' + Val + '"' else Extra := Extra + ' ' + Val;
+      end;
+      Inc(i, 1 + Ord(HasVal));
+    end;
+  finally
+    Toks.Free;
+  end;
+  if ATool = 1 then B2MExtraEdit.Text := Trim(Extra) else SiamExtraEdit.Text := Trim(Extra);
+  ToolChanged(nil);
 end;
 
 procedure TI2MMainForm.ShowToolPanel(ATool: Integer);
@@ -2738,8 +2890,30 @@ begin
   UpdatePanelsMenu;
 end;
 
+{ the volume open looks like SIAM 0.4's 9 classes (labels 0..8, the merged DK
+  regions 101.. aside; or 9 channels) }
+function TI2MMainForm.IsSiam9: Boolean;
+var
+  i: Integer;
+  m: Single;
+begin
+  if FVol.Nc > 1 then Exit(FVol.Nc = 9);
+  if not FVol.IsInteger then Exit(False);
+  m := 0;
+  for i := 0 to High(FVol.Data) do
+    if (FVol.Data[i] > m) and ((FVol.Data[i] <= 100) or (FVol.Data[i] > 168)) then m := FVol.Data[i];
+  Result := (m > 5) and (m <= 8);
+end;
+
+{ the NIfTI copy brain2mesh reads, when the volume open is packed in a way it cannot read }
+function TI2MMainForm.B2MCopyFile: string;
+begin
+  Result := IncludeTrailingPathDelimiter(GetTempDir(False)) + Format('v2m-%d-b2min.nii', [GetProcessID]);
+end;
+
 procedure TI2MMainForm.RunTool(ATool: Integer);
 var
+  Copy_, Err: string;
   t: Integer;
   L: TStringList;
 begin
@@ -2751,6 +2925,25 @@ begin
     if t = 1 then Log('brain2mesh: open a label map (or run siamize on a T1 MRI) first')
     else Log('siamize: open a T1-weighted head MRI (NIfTI / JNIfTI) first');
     Exit;
+  end;
+  if (t = 1) and IsSiam9 and ((Pos(' -m none ', ' ' + B2MCmdEdit.Text + ' ') = 0) or (Pos(' -S ', B2MCmdEdit.Text) > 0)) then
+  begin   { (brain2mesh would take these labels for SIAM 0.3's 18: the wrong tissues) }
+    L.Free;
+    Log('brain2mesh: this looks like SIAM 0.4''s 9-class map, which brain2mesh would misread as SIAM 0.3''s 18 ' +
+      'classes; run siamize with Classes: spm first (or set brain2mesh''s 18 -> SPM merge to none, without shells)');
+    StatusBar.SimpleText := 'brain2mesh cannot read these 9 classes; see the log';
+    Exit;
+  end;
+  if (t = 1) and FVol.OtherCodec then
+  begin   { (brain2mesh reads zlib arrays only: a NIfTI copy of what is open) }
+    Copy_ := B2MCopyFile;
+    if not I2MSaveNifti(Copy_, FVol, Err) then
+    begin
+      L.Free;
+      Log('brain2mesh: could not write ' + Copy_ + ': ' + Err);
+      Exit;
+    end;
+    Log('brain2mesh reads this volume from a NIfTI copy: ' + Copy_);
   end;
   UpdateToolCommands;
   try
@@ -2809,10 +3002,13 @@ begin
     Log(FPending);
     FPending := '';
   end;
-  Code := FProc.ExitStatus;
+  Code := FProc.ExitCode;   { (ExitStatus is the raw wait status on Unix: 512 for 2) }
+  if Code = 0 then Code := FProc.ExitStatus;   { (killed by a signal) }
   Secs := (Now - FStarted) * 86400;
   Log(Format('%s finished in %.1f s, exit code %d', [FJobName, Secs, Code]));
-  if (Code = 0) and FileExists(FJobOut) then
+  if (FJobOut = '') and ((Code = 0) or (Code = 3)) then   { --mode check: 3 = problems found }
+    StatusBar.SimpleText := IfThen(Code = 0, 'the mesh passed the check', 'the check found problems') + '; its report is in the log'
+  else if (Code = 0) and FileExists(FJobOut) then
   begin
     if FJob = 2 then
     begin   { siamize: its segmentation, the volume now -- what brain2mesh / v2mesh mesh }

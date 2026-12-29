@@ -3265,6 +3265,20 @@ object I2MMainForm: TI2MMainForm
           RadioItem = True
           GroupIndex = 1
         end
+        object MainMode_inflate: TMenuItem
+          Caption = 'inflate -- a tet mesh''s surfaces inflated'
+          OnClick = MainModeClick
+          Tag = 6
+          RadioItem = True
+          GroupIndex = 1
+        end
+        object MainMode_check: TMenuItem
+          Caption = 'check -- a report on a mesh, in the log'
+          OnClick = MainModeClick
+          Tag = 7
+          RadioItem = True
+          GroupIndex = 1
+        end
       end
       object MainSettings: TMenuItem
         Caption = 'S&ettings'
@@ -3307,6 +3321,11 @@ object I2MMainForm: TI2MMainForm
           Caption = 'Shapes (SDF)'
           OnClick = MainSectionClick
           Hint = 'Shapes (SDF)'
+        end
+        object MainSect10: TMenuItem
+          Caption = 'Inflation'
+          OnClick = MainSectionClick
+          Hint = 'Inflation'
         end
         object MainSect8: TMenuItem
           Caption = 'Run'

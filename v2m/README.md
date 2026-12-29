@@ -7,6 +7,8 @@ x/y/z box and make them translucent.
 - **Volumes:** NIfTI-1/2 (`.nii`, `.nii.gz`) and JNIfTI (`.jnii`, `.bnii`). These
   can be label volumes, gray-scale volumes or 4-D tissue-probability maps. A 4-D
   map is shown one channel at a time, or as the labels v2mesh will mesh.
+  JNIfTI and JMesh arrays may be packed with zlib, gzip, lz4, labelac or slabelac
+  (siamize's label maps), whole or in tiles.
   That view follows v2mesh's rules: channels named background, air, bg,
   outside, exterior or none are the exterior (hidden), with no such channel
   the exterior is 1 - sum(tissues), and the `--tpm-map`,
@@ -78,14 +80,15 @@ x/y/z box and make them translucent.
   Dropping files on the window works the same way.
 - **Modes:** the Mode section's "Make" choice is v2mesh's `--mode`. `mesh`
   and `surface` make tets or the region surfaces of the image; `remesh`,
-  `repair`, `cdt` and `optimize` take the mesh shown instead (a tet mesh gives
+  `repair`, `cdt`, `optimize`, `inflate` and `check` take the mesh shown instead (a tet mesh gives
   its region surfaces), so the steps chain: open a surface, `repair` it, then
   `cdt` the result, then `optimize`. With a shape design open, `cdt` meshes
   its exact surface instead, every crease, rim and knife edge kept (boxes,
   spheres, cylinders, cones, tori). The section also holds the modes' own
   options (`--faces`, `--exact-tess`, `--raster-voxel`, `--cdt-fill`,
-  `--opt-rounds`, and `--overlap` / `--auto-labels` for how the regions of a
-  surface are found).
+  `--opt-rounds`, `--overlap` / `--auto-labels` for how the regions of a
+  surface are found, and `--step-tol` / `--step-angle` for how finely a STEP
+  model is read). `check` writes no file: its report is in the log.
 - **Layout:** as MCX Studio 2, a toolbar of large icons over their captions
   on top, and the command line and v2mesh's output at the bottom (drag the
   bar above them to resize). Between them, the 3-D view, with three panels
@@ -150,7 +153,8 @@ x/y/z box and make them translucent.
   - The window is a designed form, `i2mmain.lfm`: open `v2m.lpi` in the
     Lazarus IDE to edit it. Only the Meshing option rows are made at run time,
     from the option table in `i2mmain.pas`.
-- **Settings:** every v2mesh option, one field each. An empty field keeps
+- **Settings:** v2mesh's options, one field each (the few left out,
+  such as the debug dumps, can be typed into Other arguments). An empty field keeps
   v2mesh's default, which is shown greyed in the field. The command line that
   will run is shown above the log.
 - **View:**
@@ -170,14 +174,19 @@ x/y/z box and make them translucent.
 - **brain2mesh and siamize panels** (hidden until View shows them): run
   [gpu_brain2mesh](https://github.com/NeuroJSON/gpu_brain2mesh)'s
   `brain2mesh` and [siamize](https://github.com/NeuroJSON/siamize) on the
-  volume open, with every option of each in its own sections.
-  - siamize segments a T1-weighted head MRI into SIAM's 18 classes (or SPM's 6,
-    or a 4-D probability map). Its result, a binary JNIfTI whose label table
+  volume open, with their options in sections (rarely used ones: Other Arguments).
+  - siamize segments a T1-weighted head MRI into SIAM 0.3's 18 classes, SIAM 0.4's
+    9 ("SIAM model"; needs siamize 0.4), SPM's 6, or a 4-D probability map. Its
+    result, a binary JNIfTI whose label table
     names the classes, then becomes the volume shown: the input of brain2mesh
     and of v2mesh.
   - brain2mesh turns a label map (or a probability map) into SurfaceNets
     surfaces, closed tissue shells (`-S`) or tetrahedra (`--gpu-tet`), drawn
     on the image.
+  - brain2mesh knows SIAM 0.3's classes and SPM's, not SIAM 0.4's: for it, run
+    SIAM 0.4 with Classes: spm. v2m stops with a message otherwise. v2mesh meshes
+    any of them; `--tpm-spm6` and the `white` / `pial` inflation presets are for
+    SIAM 0.3's 18 classes.
   - The steps chain: open a T1, Run siamize, then Run brain2mesh (or v2mesh's
     Run). Each panel shows its command and takes an Output file (empty: the
     temporary folder); the toolbar's Stop stops whichever is running.

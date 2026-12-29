@@ -37,6 +37,8 @@ type
     IsInteger: Boolean;        { every value an integer: a label volume }
     Low, High: Single;
     Names: array of string;    { per channel, when the file names them (JNIfTI LabelTable) }
+    OtherCodec: Boolean;       { a JNIfTI array packed with something other than zlib in one piece
+                                 (siamize's label maps: slabelac, in tiles), which few programs read }
     LabelNames: array of string;   { the LabelTable by its key (0 .. 65535): a label map's label values }
     Oriented: Boolean;         { the affine is the file's (sform / qform / JNIfTI Affine), not just the voxel size }
   end;
@@ -815,6 +817,12 @@ begin
       if Root is TJSONObject then Nd := TJSONObject(Root).Find('NIFTIData');
       Got := BJ.GetArray('NIFTIData', A);
     end;
+    if Nd is TJSONObject then
+    begin
+      Sc := TJSONObject(Nd).Find('_ArrayZipType_');
+      AVol.OtherCodec := (TJSONObject(Nd).Find('_ArrayChunks_') <> nil) or
+        ((Sc <> nil) and not ((Sc.JSONType = jtString) and SameText(Sc.AsString, 'zlib')));
+    end;
     if not Got then
     begin
       AError := 'no NIFTIData array in ' + ExtractFileName(AFileName);
@@ -1229,6 +1237,7 @@ begin
   AVol.Ny := 0;
   AVol.Nz := 0;
   AVol.Nc := 0;
+  AVol.OtherCodec := False;
   SetLength(AVol.Data, 0);
   ext := LowerCase(AFileName);
   try

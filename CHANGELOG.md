@@ -1,6 +1,29 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## Unreleased
+
+**v2m, the graphical interface**
+
+- siamize 0.4: the SIAM model (0.3 or 0.4), its 1 mm stage alone, several GPUs and
+  their shares, the window step, the probability map's storage, the file encoding.
+- v2mesh: a mesh check (`--mode check`), and fields for the options that had none:
+  STEP tolerances, thin layers, relaxation, inflation, the file encoding.
+- `--siam` and `--b2m` fill in the panels' fields, as `--tn` does.
+
+**Fixed**
+
+- v2m could not open the label maps siamize now writes (the `slabelac` codec, in
+  tiles). It reads them, and gives brain2mesh, which cannot, a NIfTI copy.
+- v2m: brain2mesh is not run on SIAM 0.4's 9 classes, which it would take for
+  other tissues.
+- v2m: the log gives a program's exit code (2), not the system's status (512).
+- v2m reads arrays whose tiles are one NaN, infinity, boolean or fill value, and
+  binary files with base64 arrays.
+- jdai 0.3.1 (0.6.0 has one from shortly before 0.3.0): JSON files with tiles of NaN
+  or infinity load, tiles of -0.0 keep their sign, and an array declared with a
+  billion empty rows is refused, not written out as lists that fill the memory.
+
+## 0.6.0 (2026-12-27)
 
 **Faster.** The Colin27 head at `--size 4` (5.3 M elements) takes about half the
 time of 0.5.0: 16.8 s then, 8.3 s now, on a TITAN V and a Ryzen 7 9800X3D.

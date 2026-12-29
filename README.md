@@ -283,7 +283,7 @@ runs v2mesh, and shows the image and the mesh together, in millimetres. You
 can crop both to an x/y/z box (the mesh as a cut-out of its elements), and make
 them translucent. It also opens surfaces (`.jmsh`/`.bmsh` `MeshSurf`/`MeshTri3`, `.off`,
 `.stl`) and runs the mesh modes on the mesh shown (remesh, repair, cdt,
-optimize; see [Processing modes](#processing-modes)). Get it with the
+optimize, inflate, check; see [Processing modes](#processing-modes)). Get it with the
 [Linux download](#the-command-line-program), or build it with `make -C v2m`.
 
 <p align="center">

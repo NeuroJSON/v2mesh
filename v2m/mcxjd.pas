@@ -27,7 +27,7 @@ unit mcxjd;
 interface
 
 uses
-  Classes, SysUtils, Math, base64, zstream, fpjson, jsonparser;
+  Classes, SysUtils, Math, base64, fpjson, jsonparser, i2mcodec;
 
 type
   TMcxArrayKind = (akNone, akUInt8, akInt8, akUInt16, akInt16, akUInt32,
@@ -250,37 +250,211 @@ end;
 
 { ------------------------------------------------------------ JData ------- }
 
-function Inflate(const AData: TBytes): TBytes;
+type
+  { the bytes behind a node (TMcxBJData.BytesOf); nil: a text file's, base64 in a string }
+  TBytesOfNode = function(AData: TJSONData; out ABytes: TBytes): Boolean of object;
+
+{ base64 to bytes.  Copied rather than cast: a string and a dynamic byte array are not the
+  same thing in memory, and TBytes(s) on a string is an access violation waiting for the
+  first file big enough to notice. }
+function Base64Bytes(const AText: string): TBytes;
 var
-  Src: TMemoryStream;
-  Dst: TMemoryStream;
-  Z: TDecompressionStream;
-  Buf: array[0..65535] of Byte;
-  n: Integer;
+  Text: string;
 begin
   Result := nil;
-  if Length(AData) = 0 then Exit;
-  Src := TMemoryStream.Create;
-  Dst := TMemoryStream.Create;
-  Z := nil;
-  try
-    Src.Write(AData[0], Length(AData));
-    Src.Position := 0;
-    Z := TDecompressionStream.Create(Src);
-    repeat
-      n := Z.Read(Buf, SizeOf(Buf));
-      if n > 0 then Dst.Write(Buf, n);
-    until n <= 0;
-    SetLength(Result, Dst.Size);
-    if Dst.Size > 0 then Move(Dst.Memory^, Result[0], Dst.Size);
-  except
-    { A blob that will not inflate is a corrupt file, not a reason to take
-      the program down. }
-    Result := nil;
+  Text := DecodeStringBase64(AText);
+  SetLength(Result, Length(Text));
+  if Length(Text) > 0 then Move(Text[1], Result[0], Length(Text));
+end;
+
+{ One payload: its codec (_ArrayZipType_, zlib when it does not say), then the byte
+  shuffle; ASize bytes expected.  An unknown codec is an exception with the reason; a zlib
+  blob that will not inflate is a corrupt file: nothing. }
+function UnpackOne(AObj: TJSONObject; const AData: TBytes; ASize: Int64): TBytes;
+var
+  T: TJSONData;
+  Method: string;
+begin
+  Result := nil;
+  Method := 'zlib';
+  T := AObj.Find('_ArrayZipType_');
+  if (T <> nil) and (T.JSONType = jtString) then Method := T.AsString
+  else if T <> nil then raise Exception.Create('the array is compressed with several codecs, which v2m does not read');
+  if LowerCase(Method) = 'zlib' then
+  begin
+    try
+      Result := I2MDecompress(Method, AData, 0);
+    except
+      Result := nil;
+    end;
+  end
+  else Result := I2MDecompress(Method, AData, ASize);
+  T := AObj.Find('_ArrayShuffle_');
+  if (T <> nil) and (T.JSONType = jtNumber) then
+  begin
+    if T.AsInteger < 0 then raise Exception.Create('the array is bit-shuffled, which v2m does not read');
+    I2MUnshuffle(Result, T.AsInteger);
   end;
-  Z.Free;
-  Dst.Free;
-  Src.Free;
+end;
+
+{ Whether a JSON item is one number: a number, a boolean, or the string that JSON has for
+  NaN or an infinity (no base64 text holds a '_') }
+function IsOneValue(AItem: TJSONData): Boolean;
+begin
+  if AItem = nil then Exit(False);
+  Result := AItem.JSONType in [jtNumber, jtBoolean];
+  if AItem.JSONType = jtString then
+    Result := (AItem.AsString = '_NaN_') or (AItem.AsString = '_Inf_') or (AItem.AsString = '+_Inf_') or
+      (AItem.AsString = '-_Inf_');
+end;
+
+function FloatOf(AItem: TJSONData): Double;
+begin
+  if AItem.JSONType <> jtString then Exit(AItem.AsFloat);
+  if AItem.AsString = '_NaN_' then Result := NaN
+  else if AItem.AsString = '-_Inf_' then Result := NegInfinity
+  else if (AItem.AsString = '_Inf_') or (AItem.AsString = '+_Inf_') then Result := Infinity
+  else Result := AItem.AsFloat;
+end;
+
+{ a number as an element of the array's type }
+procedure PutElement(var AData: TBytes; AIndex: Int64; AKind: TMcxArrayKind; AFrom: TJSONData);
+begin
+  case AKind of
+    akUInt8:  AData[AIndex] := Byte(AFrom.AsInt64);
+    akInt8:   PShortInt(@AData[AIndex])^ := AFrom.AsInt64;
+    akUInt16: PWord(@AData[AIndex * 2])^ := AFrom.AsInt64;
+    akInt16:  PSmallInt(@AData[AIndex * 2])^ := AFrom.AsInt64;
+    akUInt32: PLongWord(@AData[AIndex * 4])^ := AFrom.AsInt64;
+    akInt32:  PLongInt(@AData[AIndex * 4])^ := AFrom.AsInt64;
+    akUInt64: PQWord(@AData[AIndex * 8])^ := AFrom.AsInt64;
+    akInt64:  PInt64(@AData[AIndex * 8])^ := AFrom.AsInt64;
+    akSingle: PSingle(@AData[AIndex * 4])^ := FloatOf(AFrom);
+    akDouble: PDouble(@AData[AIndex * 8])^ := FloatOf(AFrom);
+  end;
+end;
+
+{ The payload of an annotated array (its shape in AArray), AZip its _ArrayZipData_: one
+  blob, or with _ArrayChunks_ a list of tiles -- a row-major grid of them, those at the far
+  edges cut short, each row-major inside (siamize's label maps: 64 x 64 x 64); one entry in
+  _ArrayChunks_: runs of that many elements.  A tile of one value may be just that
+  value, and null is a tile of _ArrayFillValue_, or of zeros. }
+function Unpack(AObj: TJSONObject; AZip: TJSONData; const AArray: TMcxArray; ABytesOf: TBytesOfNode): TBytes;
+var
+  Ch, T, Item: TJSONData;
+  Full, Cs, Org, Ext, Cnt: array of Int64;
+  Raw, Tile, One: TBytes;
+  nd, k, es: Integer;
+  Total, nTiles, c, q, Num, Src, Dst, Run, Line: Int64;
+  IsText: Boolean;
+
+  function Get(AData: TJSONData; out ABytes: TBytes): Boolean;
+  var
+    Text: string;
+  begin
+    if ABytesOf <> nil then
+    begin
+      Result := ABytesOf(AData, ABytes);
+      if Result and IsText and (Length(ABytes) > 0) then
+      begin   { (the codec base64: text in a binary file too) }
+        SetString(Text, PChar(@ABytes[0]), Length(ABytes));
+        ABytes := Base64Bytes(Text);
+      end;
+      Exit;
+    end;
+    Result := AData.JSONType = jtString;
+    if Result then ABytes := Base64Bytes(AData.AsString) else ABytes := nil;
+  end;
+
+begin
+  Result := nil;
+  es := McxElemSize(AArray.Kind);
+  T := AObj.Find('_ArrayZipType_');
+  IsText := (T <> nil) and (T.JSONType = jtString) and (LowerCase(T.AsString) = 'base64');
+  Total := 1;
+  for k := 0 to High(AArray.Dims) do Total := Total * AArray.Dims[k];
+  Ch := AObj.Find('_ArrayChunks_');
+  if Ch = nil then
+  begin
+    if not Get(AZip, Raw) then Exit;
+    Exit(UnpackOne(AObj, Raw, Total * es));
+  end;
+
+  T := AObj.Find('_ArrayOrder_');
+  if (T <> nil) and (T.JSONType = jtString) and (T.AsString <> '') and (LowerCase(T.AsString)[1] in ['c', 'f']) then
+    raise Exception.Create('the array is stored in column-major tiles, which v2m does not read');
+  if Ch.JSONType = jtNumber then nd := 1 else nd := Ch.Count;
+  if (nd < 1) or (nd > Max(1, Length(AArray.Dims))) then raise Exception.Create('_ArrayChunks_ does not fit the array');
+  if nd = 1 then SetLength(Full, 1) else SetLength(Full, Length(AArray.Dims));
+  SetLength(Cs, Length(Full));
+  SetLength(Org, Length(Full));
+  SetLength(Ext, Length(Full));
+  SetLength(Cnt, Length(Full));
+  nTiles := 1;
+  for k := 0 to High(Full) do
+  begin
+    if nd = 1 then Full[k] := Total else Full[k] := AArray.Dims[k];
+    if Ch.JSONType = jtNumber then Cs[k] := Ch.AsInt64
+    else if k < nd then Cs[k] := Ch.Items[k].AsInt64
+    else Cs[k] := Full[k];
+    if (Cs[k] < 1) or (Full[k] < 1) then raise Exception.Create('_ArrayChunks_ does not fit the array');
+    Cs[k] := Min(Cs[k], Full[k]);
+    Cnt[k] := (Full[k] + Cs[k] - 1) div Cs[k];
+    nTiles := nTiles * Cnt[k];
+  end;
+  if not (AZip is TJSONArray) or (AZip.Count <> nTiles) then
+    raise Exception.Create('the number of tiles does not match _ArrayChunks_');
+
+  nd := Length(Full);
+  SetLength(Result, Total * es);
+  for c := 0 to nTiles - 1 do
+  begin
+    q := c;
+    Num := 1;
+    for k := nd - 1 downto 0 do
+    begin
+      Org[k] := (q mod Cnt[k]) * Cs[k];
+      Ext[k] := Min(Cs[k], Full[k] - Org[k]);
+      q := q div Cnt[k];
+      Num := Num * Ext[k];
+    end;
+    Item := AZip.Items[c];
+    if Item.JSONType = jtNull then
+    begin
+      Item := AObj.Find('_ArrayFillValue_');
+      if not IsOneValue(Item) then Continue;   { (zeros) }
+    end;
+    if IsOneValue(Item) then
+    begin
+      SetLength(One, es);
+      PutElement(One, 0, AArray.Kind, Item);
+      SetLength(Tile, Num * es);
+      for q := 0 to Num - 1 do Move(One[0], Tile[q * es], es);
+    end
+    else
+    begin
+      if not Get(Item, Raw) then raise Exception.Create('a tile of the array cannot be read');
+      Tile := UnpackOne(AObj, Raw, Num * es);
+      if Length(Tile) <> Num * es then raise Exception.Create('a tile of the array is damaged');
+    end;
+    { its rows along the last dimension, each to its place }
+    Run := Ext[nd - 1];
+    Src := 0;
+    for Line := 0 to Num div Run - 1 do
+    begin
+      q := Line;
+      Dst := Org[nd - 1];
+      Num := Full[nd - 1];
+      for k := nd - 2 downto 0 do
+      begin
+        Dst := Dst + (Org[k] + q mod Ext[k]) * Num;
+        q := q div Ext[k];
+        Num := Num * Full[k];
+      end;
+      Move(Tile[Src], Result[Dst * es], Run * es);
+      Inc(Src, Run * es);
+    end;
+  end;
 end;
 
 { What an annotated array says it is -- the element type and the shape --
@@ -360,8 +534,6 @@ function McxDecodeJData(AObj: TJSONObject; out AArray: TMcxArray): Boolean;
 var
   Z, D: TJSONData;
   i: Integer;
-  Raw: TBytes;
-  Text: string;
 begin
   Result := False;
   if not DecodeShape(AObj, AArray) then Exit;
@@ -370,18 +542,9 @@ begin
   D := AObj.Find('_ArrayData_');
 
   if Z <> nil then
-  begin
-    { base64 first, then the codec.  _ArrayZipType_ is always zlib across
-      mcx's own output; anything else is left for whoever meets it. }
-    { Copied rather than cast: a string and a dynamic byte array are not the
-      same thing in memory, and TBytes(s) on a string is an access violation
-      waiting for the first file big enough to notice. }
-    Text := DecodeStringBase64(Z.AsString);
-    SetLength(Raw, Length(Text));
-    if Length(Text) > 0 then Move(Text[1], Raw[0], Length(Text));
-    AArray.Data := Inflate(Raw);
-    Result := Length(AArray.Data) > 0;
-    Exit;
+  begin   { base64 first, then the codec }
+    AArray.Data := Unpack(AObj, Z, AArray, nil);
+    Exit(Length(AArray.Data) > 0);
   end;
 
   if (D <> nil) and (D.JSONType = jtArray) then
@@ -389,19 +552,7 @@ begin
     { A plain _ArrayData_ is a list of numbers, small by definition or it
       would have been compressed. }
     SetLength(AArray.Data, D.Count * McxElemSize(AArray.Kind));
-    for i := 0 to D.Count - 1 do
-      case AArray.Kind of
-        akUInt8:  AArray.Data[i] := Byte(D.Items[i].AsInt64);
-        akInt8:   PShortInt(@AArray.Data[i])^ := D.Items[i].AsInt64;
-        akUInt16: PWord(@AArray.Data[i * 2])^ := D.Items[i].AsInt64;
-        akInt16:  PSmallInt(@AArray.Data[i * 2])^ := D.Items[i].AsInt64;
-        akUInt32: PLongWord(@AArray.Data[i * 4])^ := D.Items[i].AsInt64;
-        akInt32:  PLongInt(@AArray.Data[i * 4])^ := D.Items[i].AsInt64;
-        akUInt64: PQWord(@AArray.Data[i * 8])^ := D.Items[i].AsInt64;
-        akInt64:  PInt64(@AArray.Data[i * 8])^ := D.Items[i].AsInt64;
-        akSingle: PSingle(@AArray.Data[i * 4])^ := D.Items[i].AsFloat;
-        akDouble: PDouble(@AArray.Data[i * 8])^ := D.Items[i].AsFloat;
-      end;
+    for i := 0 to D.Count - 1 do PutElement(AArray.Data, i, AArray.Kind, D.Items[i]);
     Result := True;
   end;
 end;
@@ -799,7 +950,6 @@ function TMcxBJData.GetArrayOf(AObj: TJSONObject; out AArray: TMcxArray): Boolea
 var
   Z, D: TJSONData;
   Payload: TMcxArray;
-  Raw: TBytes;
 begin
   Result := False;
   if AObj = nil then Exit;
@@ -819,9 +969,9 @@ begin
   if not DecodeShape(AObj, AArray) then Exit;
 
   Z := AObj.Find('_ArrayZipData_');
-  if (Z <> nil) and BytesOf(Z, Raw) then
+  if (Z <> nil) and (Z.JSONType <> jtString) then
   begin
-    AArray.Data := Inflate(Raw);
+    AArray.Data := Unpack(AObj, Z, AArray, @BytesOf);
     Exit(Length(AArray.Data) > 0);
   end;
 
