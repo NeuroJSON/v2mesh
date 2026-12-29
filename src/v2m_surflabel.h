@@ -60,6 +60,9 @@ struct SurfLabelStats {
     bool oriented = false;        // unlabelled: the faces' orientation gave a winding number
     bool exact = false;           // rewritten to inner / outer labels from the cells
     std::string note;             // why not, or what was done
+    size_t holes = 0;             // holes closed first (close_holes)
+    size_t rim_edges = 0;         // the open edges around them
+    double hole_size = 0;         // the largest one's rim: the longest side of its bounding box
 };
 
 // One label per cell, from the faces' labels and the cells on their sides
@@ -68,6 +71,16 @@ struct SurfLabelStats {
 // nest rule). Unlabelled cells: o.auto_labels.
 std::vector<int> solve_cell_labels(int ncells, const std::vector<int>& side, const std::vector<std::vector<int>>& labels,
                                    const std::vector<double>& vol, const SurfLabelOptions& o, SurfLabelStats& st);
+
+// The holes of an open surface closed (--mode remesh / repair), in place: the nodes
+// welded (at the rims those within 5% of a rim edge too: cracks), each rim -- the
+// edges of one face only -- capped by the triangulation of its nodes of least area:
+// flat if the rim is. Where rims meet (a hole through the interface of two regions),
+// the caps of the regions end on the interface's own rim, so they stay apart (more
+// than two meeting points: in a new node amid them). A cap has the labels
+// and the orientation of the faces around it. Fills st.holes, rim_edges, hole_size.
+// Returns false, `m` unchanged, when the surface has no hole.
+bool close_holes(Mesh& m, SurfLabelStats& st);
 
 // Inner / outer labels for a surface without them (M x 3 / M x 4), when it does
 // not cross itself and is closed: nodes welded, repeated faces merged, the cells

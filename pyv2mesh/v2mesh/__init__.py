@@ -250,7 +250,7 @@ def cdt(node, face, *, fill=None, faces=True, opt_rounds=3, **opts):
 
 
 def remesh(node, face, *, raster_voxel=None, faces=True, **opts):
-    """Labelled tets of the regions enclosed by closed surfaces, which may self-intersect.
+    """Labelled tets of the regions enclosed by surfaces, which may self-intersect or have holes.
 
     The surfaces (regions as :func:`cdt`, exact where they do not cross; the
     orientation repaired) are rasterized into per-region soft fields
@@ -272,7 +272,8 @@ def remesh(node, face, *, raster_voxel=None, faces=True, **opts):
 
 
 def repair(node, face, **opts):
-    """:func:`remesh`, returning only the region surfaces: closed, no self-intersections."""
+    """:func:`remesh`, returning only the region surfaces: closed (holes too), no
+    self-intersections."""
     opts.setdefault("surface_only", True)
     if opts.pop("exact_tess", False):
         opts["surface_only"] = False

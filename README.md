@@ -375,7 +375,7 @@ surface instead of an image:
 | `tessellate` | points (`.xyz`, `.off`, `.jmsh`) | their Delaunay tets; with `--image` (or `--shape`) and `points` output, the full tessellation, identical to a `mesh` run |
 | `optimize` | a labelled tet mesh | the same regions with better tets: `-q` refinement (circumcentres of tets above the radius-edge bound, inside their region, never encroaching an interface), and `--maxvol` refinement (the tets above a volume: a point inside, else their longest edge bisected), then flips, collapses, Steiner points, smoothing; interfaces and boundary kept |
 | `cdt` | closed, non-intersecting surfaces, a TetGen PLC, a STEP model, or shape constructs (their exact surface, below; see [Surface regions](#surface-regions)) | labelled tets with the surfaces kept exactly (constrained Delaunay, interior points on a lattice, `--cdt-fill`), then `-q` refinement and the optimiser as `optimize` |
-| `remesh` | closed surfaces, which may self-intersect, overlap or be oriented either way | labelled tets of the regions they enclose: rasterized to soft fields (`--raster-voxel`), then the whole mesher |
+| `remesh` | surfaces, which may have holes, self-intersect, overlap or be oriented either way | labelled tets of the regions they enclose: rasterized to soft fields (`--raster-voxel`), then the whole mesher |
 | `repair` | as `remesh` | the region surfaces, clean: closed, no self-intersections |
 | `convert` | any file the modes above read (a mesh, a surface, a PLC, a CAD model) | the same, as read, in `.jmsh` / `.bmsh` |
 | `check` | a tet mesh or a surface | a report (quality, inverted tets, open and junction edges, self-intersections); exit code 3 on problems |
@@ -521,6 +521,15 @@ is a hole. `--overlap` decides who owns a volume that two regions both claim:
 | `order:3,1,2` | the first listed (unlisted labels after, smallest first) |
 | `union` | overlapping regions become one (the lowest label) |
 | `cells` | a region of its own: A only, B only, and A∩B are three labels |
+
+**Surfaces with holes** can go to `remesh`/`repair` too: each hole is closed first,
+and the log says how many and how large. A hole gets the smallest patch that spans
+its rim, so a flat rim gets a flat cap: a dome that is missing is cut off, not
+rebuilt. The patch has the labels of the faces around it. Where a hole cuts through
+the interface of two regions, their patches end on the interface's rim and the
+regions stay apart. Cracks between rims (up to 5% of the rim's edges wide) are
+joined. A large hole is closed as well, so read the log if the input should have
+been closed. `cdt` refuses a surface with holes; `repair` it first.
 
 When crossing surfaces are also non-manifold, or labelled with each shared
 face stored once, there is no inside test to use. The cells are then found on

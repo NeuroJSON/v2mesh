@@ -816,6 +816,7 @@ py::dict remesh(py::object node, py::object face, double raster_voxel, bool want
     info["raster"] = py::make_tuple(rs.nx, rs.ny, rs.nz);
     info["raster_voxel"] = rs.voxel;
     info["regions"] = rs.regions;
+    info["holes_closed"] = rs.holes;
     return out;
 }
 

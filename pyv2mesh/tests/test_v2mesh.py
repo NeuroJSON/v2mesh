@@ -706,6 +706,21 @@ class TestModes(unittest.TestCase):
         vol = v2mesh.check(m["node"], m["elem"])["volume"]
         self.assertAlmostEqual(vol, 2 - 0.5 * 0.7 * 0.6, delta=0.05)  # the union of the two cubes
 
+    def test_remesh_holes(self):
+        # two regions sharing an interface, with a hole through both and the interface:
+        # closed, the regions apart (inner / outer labels, one per face, none)
+        node, face = self.surf["node"], self.surf["face"]
+        v, f = cube((0, 0, 0), 1)
+        r = v2mesh.repair(v, f[:-2], size=0.2, raster_voxel=0.05)
+        self.assertEqual(r["info"]["holes_closed"], 1)
+        self.assertTrue(v2mesh.check(r["node"], face=r["face"])["ok"])
+        x = node[face[:, :3] - 1].mean(axis=1)[:, 0]
+        cut = face[x < x.min() + 0.8 * (x.max() - x.min())]
+        for g in (cut, cut[:, :3]):
+            m = v2mesh.remesh(node, g, size=3)
+            self.assertGreaterEqual(m["info"]["holes_closed"], 1)
+            self.assertEqual(len(np.unique(m["elem"][:, 4])), 2)
+
 
 class TestShapes(unittest.TestCase):
     """shape constructs (JSON): exact signed distance functions, sharp features pinned"""

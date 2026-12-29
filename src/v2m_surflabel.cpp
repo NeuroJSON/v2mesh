@@ -10,9 +10,12 @@
 #include <array>
 #include <cmath>
 #include <climits>
+#include <cstdio>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "v2m_cdt.h"
@@ -341,7 +344,469 @@ std::vector<int32_t> weld_nodes(const std::vector<double>& X, double tol, size_t
     return rep;
 }
 
+typedef std::unordered_set<uint64_t> EdgeSet;
+
+uint64_t edge_key(int32_t a, int32_t b) {
+    const uint64_t x = static_cast<uint32_t>(std::min(a, b)), y = static_cast<uint32_t>(std::max(a, b));
+    return (x << 32) | y;
+}
+
+// a polygon (nodes p, closed) -> the triangulation of least area (a dynamic program
+// over its chords, O(n^3)); of equal ones, as in a plane, that of the shortest edges.
+// Chords that are edges of the surface already (edge) only if nothing else is left
+void least_area(const std::vector<double>& X, const std::vector<int32_t>& p, const EdgeSet& edge, std::vector<std::array<int32_t, 3>>& out) {
+    const size_t n = p.size();
+
+    if (n < 3) {
+        return;
+    }
+
+    auto cost = [&](size_t i, size_t j, size_t k) {
+        const double* a = &X[3 * static_cast<size_t>(p[i])], *b = &X[3 * static_cast<size_t>(p[j])], *c = &X[3 * static_cast<size_t>(p[k])];
+        const double u[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, v[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+        const double w[3] = { c[0] - b[0], c[1] - b[1], c[2] - b[2] };
+        const double x = u[1] * v[2] - u[2] * v[1], y = u[2] * v[0] - u[0] * v[2], z = u[0] * v[1] - u[1] * v[0];
+        const double e2 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2] + v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+        return 0.5 * std::sqrt(x * x + y * y + z * z) + 1e-5 * e2;
+    };
+    double taken = 1.0;   // more than any triangulation without such a chord
+
+    for (size_t i = 1; i + 1 < n; ++i) {
+        taken += cost(0, i, i + 1);
+    }
+
+    std::vector<double> best(n * n, 0.0);
+    std::vector<int32_t> via(n * n, -1);
+
+    for (size_t len = 2; len < n; ++len)
+        for (size_t i = 0; i + len < n; ++i) {
+            const size_t k = i + len;
+            double b = 1e300;
+            size_t at = i + 1;
+
+            for (size_t j = i + 1; j < k; ++j) {
+                const double c = best[i * n + j] + best[j * n + k] + cost(i, j, k);
+
+                if (c < b) {
+                    b = c;
+                    at = j;
+                }
+            }
+
+            if (len + 1 < n && edge.count(edge_key(p[i], p[k]))) {
+                b += taken;
+            }
+
+            best[i * n + k] = b;
+            via[i * n + k] = static_cast<int32_t>(at);
+        }
+
+    std::vector<std::pair<size_t, size_t>> todo(1, std::make_pair(static_cast<size_t>(0), n - 1));
+
+    while (!todo.empty()) {
+        const size_t i = todo.back().first, k = todo.back().second;
+        todo.pop_back();
+
+        if (k - i < 2) {
+            continue;
+        }
+
+        const size_t j = static_cast<size_t>(via[i * n + k]);
+        out.push_back({ { p[i], p[j], p[k] } });
+        todo.emplace_back(i, j);
+        todo.emplace_back(j, k);
+    }
+}
+
+// a rim of any length: a long one by runs of its nodes, each closed by its chord,
+// then the polygon of the chords
+void cap_rim(const std::vector<double>& X, const std::vector<int32_t>& p, const EdgeSet& edge, std::vector<std::array<int32_t, 3>>& out) {
+    const size_t n = p.size(), most = 300;
+
+    if (n <= most) {
+        least_area(X, p, edge, out);
+        return;
+    }
+
+    const size_t run = (n + most - 1) / most;
+    std::vector<int32_t> coarse;
+
+    for (size_t i = 0; i < n; i += run) {
+        std::vector<int32_t> q;
+
+        for (size_t k = i; k <= std::min(i + run, n); ++k) {
+            q.push_back(p[k % n]);
+        }
+
+        coarse.push_back(p[i]);
+        least_area(X, q, edge, out);
+    }
+
+    cap_rim(X, coarse, edge, out);
+}
+
 }  // namespace
+
+bool close_holes(Mesh& m, SurfLabelStats& st) {
+    const size_t nf = m.tris.size() / 3;
+    const bool labelled = m.tri_labels.size() == 2 * nf && nf > 0;
+    st.holes = st.rim_edges = 0;
+    st.hole_size = 0;
+
+    if (nf == 0) {
+        return false;
+    }
+
+    size_t welded = 0;
+    std::vector<double>& X = m.nodes;
+    std::vector<int32_t> rep = weld_nodes(X, 1e-7 * std::max(extent_of(X), 1e-300), welded);
+    struct Rim {
+        int32_t a, b;   // as its face has it: a -> b
+        size_t face;
+    };
+    // the edges on one face only (a face given twice, once per region, is one), in
+    // the order of the faces
+    auto rims = [&]() {
+        std::map<std::array<int32_t, 3>, char> seen;
+        std::unordered_map<uint64_t, int> count;
+        std::vector<Rim> e, r;
+
+        for (size_t f = 0; f < nf; ++f) {
+            const std::array<int32_t, 3> t = { { rep[static_cast<size_t>(m.tris[3 * f])], rep[static_cast<size_t>(m.tris[3 * f + 1])],
+                                                 rep[static_cast<size_t>(m.tris[3 * f + 2])] } };
+            std::array<int32_t, 3> s = t;
+            std::sort(s.begin(), s.end());
+
+            if (s[0] == s[1] || s[1] == s[2] || !seen.emplace(s, 1).second) {
+                continue;
+            }
+
+            for (int k = 0; k < 3; ++k) {
+                e.push_back({ t[k], t[(k + 1) % 3], f });
+                ++count[edge_key(t[k], t[(k + 1) % 3])];
+            }
+        }
+
+        for (const Rim& x : e)
+            if (count[edge_key(x.a, x.b)] == 1) {
+                r.push_back(x);
+            }
+
+        return r;
+    };
+    std::vector<Rim> rim = rims();
+
+    if (rim.empty()) {
+        return false;
+    }
+
+    // cracks: rim nodes much closer to each other than the rim's edges are long
+    {
+        std::map<int32_t, double> len;   // each rim node's shortest rim edge
+        double longest = 0;
+
+        for (const Rim& x : rim) {
+            double d2 = 0;
+
+            for (int k = 0; k < 3; ++k) {
+                const double d = X[3 * static_cast<size_t>(x.a) + k] - X[3 * static_cast<size_t>(x.b) + k];
+                d2 += d * d;
+            }
+
+            const double l = std::sqrt(d2);
+            longest = std::max(longest, l);
+
+            for (int32_t v : {
+                        x.a, x.b
+                    }) {
+                const auto it = len.emplace(v, l).first;
+                it->second = std::min(it->second, l);
+            }
+        }
+
+        std::vector<std::pair<double, int32_t>> byx;   // sorted along x: the near ones are neighbours
+
+        for (const auto& kv : len) {
+            byx.emplace_back(X[3 * static_cast<size_t>(kv.first)], kv.first);
+        }
+
+        std::sort(byx.begin(), byx.end());
+        std::map<int32_t, int32_t> to;
+
+        for (size_t i = 0; i < byx.size(); ++i) {
+            const int32_t v = byx[i].second;
+
+            if (to.count(v)) {
+                continue;
+            }
+
+            for (size_t j = i + 1; j < byx.size() && byx[j].first - byx[i].first <= 0.05 * longest; ++j) {
+                const int32_t u = byx[j].second;
+                const double tol = 0.05 * std::min(len[u], len[v]);
+                double d2 = 0;
+
+                for (int k = 0; k < 3; ++k) {
+                    const double d = X[3 * static_cast<size_t>(u) + k] - X[3 * static_cast<size_t>(v) + k];
+                    d2 += d * d;
+                }
+
+                if (d2 <= tol * tol && !to.count(u)) {
+                    to[u] = v;
+                }
+            }
+        }
+
+        if (!to.empty()) {
+            for (int32_t& r : rep) {
+                const auto it = to.find(r);
+
+                if (it != to.end()) {
+                    r = it->second;
+                }
+            }
+
+            rim = rims();
+        }
+    }
+
+    // the rims as arcs between the nodes where they meet or end (not two rim edges),
+    // or whole loops
+    std::map<int32_t, std::vector<size_t>> at;
+
+    for (size_t i = 0; i < rim.size(); ++i) {
+        at[rim[i].a].push_back(i);
+        at[rim[i].b].push_back(i);
+    }
+
+    EdgeSet edge;
+
+    for (size_t f = 0; f < nf; ++f)
+        for (int k = 0; k < 3; ++k) {
+            edge.insert(edge_key(rep[static_cast<size_t>(m.tris[3 * f + k])], rep[static_cast<size_t>(m.tris[3 * f + (k + 1) % 3])]));
+        }
+
+    std::vector<char> used(rim.size(), 0);
+    std::vector<std::array<int32_t, 3>> caps;
+    std::vector<std::array<int32_t, 2>> cap_label;
+    struct Arc {
+        std::vector<int32_t> p;     // its nodes (a loop: the first not repeated)
+        bool loop, forward;         // forward: as the faces along it have its edges
+        double length;
+        std::array<int32_t, 2> label;
+    };
+    auto trace = [&](int32_t start, size_t e0) {
+        Arc r;
+        r.p.assign(1, start);
+        r.length = 0;
+        r.label = { { 0, 0 } };
+        std::map<std::array<int32_t, 2>, size_t> votes;
+        size_t e = e0, along = 0, edges = 0, most = 0;
+        int32_t v = start;
+
+        for (;;) {
+            used[e] = 1;
+            along += rim[e].a == v;
+            ++edges;
+
+            if (labelled) {
+                ++votes[ { { m.tri_labels[2 * rim[e].face], m.tri_labels[2 * rim[e].face + 1] } }];
+            }
+
+            const int32_t u = rim[e].a == v ? rim[e].b : rim[e].a;
+            double d2 = 0;
+
+            for (int k = 0; k < 3; ++k) {
+                const double d = X[3 * static_cast<size_t>(u) + k] - X[3 * static_cast<size_t>(v) + k];
+                d2 += d * d;
+            }
+
+            r.length += std::sqrt(d2);
+            v = u;
+            const std::vector<size_t>& nb = at[v];
+
+            if (v == start || nb.size() != 2) {
+                break;
+            }
+
+            r.p.push_back(v);
+            e = nb[0] == e ? nb[1] : nb[0];
+        }
+
+        r.loop = v == start;
+
+        if (!r.loop) {
+            r.p.push_back(v);
+        }
+
+        r.forward = 2 * along > edges;
+
+        for (const auto& kv : votes)
+            if (kv.second > most) {
+                most = kv.second;
+                r.label = kv.first;
+            }
+
+        return r;
+    };
+    // arc r capped, its ends joined by the nodes of `back` (from its last to its first)
+    auto cap = [&](const Arc & r, const std::vector<int32_t>& back) {
+        std::vector<int32_t> p(r.p);
+        p.insert(p.end(), back.begin(), back.end());
+
+        if (r.forward) {   // against the faces around it
+            std::reverse(p.begin(), p.end());
+        }
+
+        cap_rim(X, p, edge, caps);
+        cap_label.resize(caps.size(), r.label);
+    };
+    std::map<int32_t, int32_t> root;   // the rims that hang together: one hole
+    std::function<int32_t(int32_t)> find = [&](int32_t v) {
+        const auto it = root.emplace(v, v).first;
+        return it->second == v ? v : it->second = find(it->second);
+    };
+
+    for (const Rim& x : rim) {
+        root[find(x.a)] = find(x.b);
+    }
+
+    std::map<int32_t, std::array<double, 6>> box;   // each hole's rim
+
+    for (const auto& kv : at) {
+        std::array<double, 6>& b = box.emplace(find(kv.first), std::array<double, 6> { { 1e300, 1e300, 1e300, -1e300, -1e300, -1e300 } }).first->second;
+
+        for (size_t k = 0; k < 3; ++k) {
+            const double x = X[3 * static_cast<size_t>(kv.first) + k];
+            b[k] = std::min(b[k], x);
+            b[k + 3] = std::max(b[k + 3], x);
+            st.hole_size = std::max(st.hole_size, b[k + 3] - b[k]);
+        }
+    }
+
+    st.holes = box.size();
+
+    st.rim_edges = rim.size();
+
+    std::map<int32_t, std::vector<Arc>> arcs;   // by hole
+
+    for (const auto& kv : at)
+        if (kv.second.size() != 2)
+            for (size_t e : kv.second)
+                if (!used[e]) {
+                    const Arc r = trace(kv.first, e);
+
+                    if (r.loop) {
+                        cap(r, std::vector<int32_t>());
+                    } else {
+                        arcs[find(kv.first)].push_back(r);
+                    }
+                }
+
+    for (size_t e = 0; e < rim.size(); ++e)
+        if (!used[e]) {
+            cap(trace(rim[e].a, e), std::vector<int32_t>());
+        }
+
+    // a hole whose rims meet, as one through the interface of two regions: between two
+    // meeting points the shortest arc (the interface's rim) ends the caps of the others;
+    // with more meeting points, every cap ends in one new node amid them
+    for (const auto& kv : arcs) {
+        const std::vector<Arc>& A = kv.second;
+        std::map<int32_t, char> ends;
+        size_t base = 0;
+
+        for (size_t i = 0; i < A.size(); ++i) {
+            ends[A[i].p.front()] = ends[A[i].p.back()] = 1;
+            base = A[i].length < A[base].length ? i : base;
+        }
+
+        if (ends.size() == 2 && A.size() > 1) {
+            for (size_t i = 0; i < A.size(); ++i)
+                if (i != base) {
+                    std::vector<int32_t> back(A[base].p.begin() + 1, A[base].p.end() - 1);
+
+                    if (A[base].p.front() == A[i].p.front()) {
+                        std::reverse(back.begin(), back.end());
+                    }
+
+                    cap(A[i], back);
+                }
+
+            continue;
+        }
+
+        double c[3] = { 0, 0, 0 };
+
+        for (const auto& v : ends)
+            for (int k = 0; k < 3; ++k) {
+                c[k] += X[3 * static_cast<size_t>(v.first) + k] / static_cast<double>(ends.size());
+            }
+
+        const std::vector<int32_t> amid(1, static_cast<int32_t>(X.size() / 3));
+        X.insert(X.end(), c, c + 3);
+
+        for (const Arc& r : A) {
+            cap(r, amid);
+        }
+    }
+
+    // the welded faces and the caps; a face alone, capped by itself, encloses nothing
+    std::map<std::array<int32_t, 3>, char> alone;
+
+    for (std::array<int32_t, 3> t : caps) {
+        std::sort(t.begin(), t.end());
+        alone[t] = 0;
+    }
+
+    std::vector<int32_t> tris, lab;
+
+    for (size_t f = 0; f < nf; ++f) {
+        const int32_t a = rep[static_cast<size_t>(m.tris[3 * f])], b = rep[static_cast<size_t>(m.tris[3 * f + 1])],
+                      c = rep[static_cast<size_t>(m.tris[3 * f + 2])];
+
+        if (a == b || b == c || a == c) {
+            continue;
+        }
+
+        std::array<int32_t, 3> t = { { a, b, c } };
+        std::sort(t.begin(), t.end());
+        const auto it = alone.find(t);
+
+        if (it != alone.end()) {
+            it->second = 1;
+            continue;
+        }
+
+        tris.insert(tris.end(), { a, b, c });
+
+        if (labelled) {
+            lab.insert(lab.end(), { m.tri_labels[2 * f], m.tri_labels[2 * f + 1] });
+        }
+    }
+
+    for (size_t i = 0; i < caps.size(); ++i) {
+        std::array<int32_t, 3> t = caps[i];
+        std::sort(t.begin(), t.end());
+
+        if (alone[t]) {
+            continue;
+        }
+
+        tris.insert(tris.end(), caps[i].begin(), caps[i].end());
+
+        if (labelled) {
+            lab.insert(lab.end(), cap_label[i].begin(), cap_label[i].end());
+        }
+    }
+
+    m.tris.swap(tris);
+
+    if (labelled) {
+        m.tri_labels.swap(lab);
+    }
+
+    return true;
+}
 
 bool normalize_surface_labels(Mesh& m, const SurfLabelOptions& o, SurfLabelStats& st) {
     const size_t nf = m.tris.size() / 3;
@@ -492,6 +957,13 @@ std::string describe(const SurfLabelStats& st) {
 
     if (st.welded) {
         s += ", " + std::to_string(st.welded) + " nodes welded";
+    }
+
+    if (st.holes) {
+        char b[64];
+        std::snprintf(b, sizeof(b), "%.4g", st.hole_size);
+        s += ", " + std::to_string(st.holes) + (st.holes == 1 ? " hole closed (" : " holes closed (") + std::to_string(st.rim_edges) +
+             " open edges, the largest hole " + b + " across)";
     }
 
     if (st.open_edges) {

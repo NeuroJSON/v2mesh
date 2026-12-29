@@ -563,8 +563,13 @@ void remesh_volume(const Mesh& surf_in, double voxel, PipelineOptions& o, LabelV
     // regions without inner / outer labels: exact ones from the cells where the
     // surfaces do not cross; else the rasterizer's rules (o.surf.overlap)
     Mesh surf = surf_in;
-    SurfLabelStats ls;
+    SurfLabelStats ls, hs;
+    close_holes(surf, hs);   // (an open surface has no inside)
     normalize_surface_labels(surf, o.surf, ls);
+    ls.faces = surf_in.tris.size() / 3;
+    ls.holes = rs.holes = hs.holes;
+    ls.rim_edges = rs.rim_edges = hs.rim_edges;
+    ls.hole_size = rs.hole_size = hs.hole_size;
     const Tpm tpm = rasterize_surfaces(surf, voxel, rs, o.surf);
     rs.labels = describe(ls);
 

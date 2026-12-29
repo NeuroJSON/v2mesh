@@ -4,7 +4,7 @@
 //
 // v2m_remesh.h -- surfaces -> per-label soft fields (--mode remesh / repair).
 //
-// Closed surfaces, possibly self-intersecting, overlapping or inconsistently
+// Closed surfaces (open ones: their holes closed first, close_holes), possibly self-intersecting, overlapping or inconsistently
 // oriented, are turned into a probability map the mesher already meshes
 // (v2m_tpm.h, --tpm-fields): channel 0 the exterior, channel l region l, each
 // p_l = clamp(0.5 + s_l / w) of a signed distance s_l (> 0 inside). The whole
@@ -57,6 +57,8 @@ struct RasterStats {
     size_t flipped = 0;                     // faces reoriented
     std::string labels;                     // how the regions were found (v2m_surflabel.h describe)
     bool flood = false;                     // the cells flooded on the raster (voxel-exact only)
+    size_t holes = 0, rim_edges = 0;        // the holes closed first (v2m_surflabel.h close_holes)
+    double hole_size = 0;                   // the largest one
     double ms = 0;
 };
 

@@ -12,6 +12,9 @@
 
 **Fixed**
 
+- `--mode repair` and `remesh` close the holes of open surfaces, whichever way they
+  face, also through the interface of two regions. A hole facing along x or at an
+  angle gave a wrong shape before, without a warning.
 - v2m could not open the label maps siamize now writes (the `slabelac` codec, in
   tiles). It reads them, and gives brain2mesh, which cannot, a NIfTI copy.
 - v2m: brain2mesh is not run on SIAM 0.4's 9 classes, which it would take for

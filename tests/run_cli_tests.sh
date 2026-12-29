@@ -225,6 +225,29 @@ if run "mode repair" --mode repair -i "$wd/cross.off" --raster-voxel 0.03 --size
     if "$exe" --mode check -i "$wd/cross_r.jmsh" > /dev/null 2>&1; then ok "mode repair"; else bad "mode repair" "the repaired surface fails --mode check"; fi
 fi
 
+# repair closes holes: a unit cube without one side, whichever way it faces, keeps its size
+cube_faces=('3 0 2 3\n3 0 3 1' '3 4 5 7\n3 4 7 6' '3 0 1 5\n3 0 5 4' '3 2 6 7\n3 2 7 3' '3 0 4 6\n3 0 6 2' '3 1 3 7\n3 1 7 5')
+
+for k in 0 1 2 3 4 5; do
+    {
+        printf 'OFF\n8 10 0\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n'
+
+        for j in 0 1 2 3 4 5; do
+            [ $j -ne $k ] && printf "${cube_faces[$j]}\n"
+        done
+    } > "$wd/box$k.off"
+
+    if run "repair closes a hole ($k)" --mode remesh -i "$wd/box$k.off" --raster-voxel 0.05 --size 0.2 -o "$wd/box$k.jmsh"; then
+        v=$("$exe" --mode check -i "$wd/box$k.jmsh" 2>&1 | grep -oE 'volume [0-9.e+-]+' | head -1 | cut -d' ' -f2)
+
+        if printf '%s\n' "$out" | grep -q "1 hole closed (4 open edges" && awk "BEGIN{exit !(${v:-0} > 0.95 && ${v:-0} < 1.02)}"; then
+            ok "repair closes a hole ($k)"
+        else
+            bad "repair closes a hole ($k)" "volume ${v:-none} (want 1)"
+        fi
+    fi
+done
+
 # remesh: a tetrahedron nested in another (no labels) -> two labelled regions
 printf 'OFF\n8 8 0\n0 0 0\n2 0 0\n0 2 0\n0 0 2\n0.3 0.3 0.3\n0.8 0.3 0.3\n0.3 0.8 0.3\n0.3 0.3 0.8\n3 0 2 1\n3 0 1 3\n3 0 3 2\n3 1 2 3\n3 4 6 5\n3 4 5 7\n3 4 7 6\n3 5 6 7\n' > "$wd/nested.off"
 

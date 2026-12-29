@@ -138,7 +138,7 @@ function [node, elem, face, info] = v2mesh(vol, varargin)
     %          overlap or be oriented either way: rasterized into per-region fields
     %          (opt.rastervoxel), then the whole mesher (every v2mesh option applies)
     %     [node, ~, face, info] = v2mesh('repair', node, face, opt)
-    %          as remesh, returning the region surfaces: closed, no self-intersections
+    %          as remesh, returning the region surfaces: closed (holes too), no self-intersections
     %     info = v2mesh('check', node, elem, face)
     %          a report: quality, inverted tets, open / junction edges, self-
     %          intersections, and info.ok (elem or face may be [])
